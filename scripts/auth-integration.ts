@@ -9,6 +9,7 @@ import { authOptions, createAuth } from "../src/auth/auth.ts";
 import { authorization, requirePrincipal } from "../src/auth/authorization.ts";
 import { managementRepository } from "../src/management/repository.ts";
 import { createManagementHandler, readJson } from "../src/management/http.ts";
+import { botVault } from "../src/secrets/vault.ts";
 
 const url = process.env.DATABASE_URL;
 assert(url);
@@ -40,15 +41,25 @@ try {
   const b = await helpers.saveUser(
     helpers.createUser({ email: `${randomUUID()}@example.invalid`, emailVerified: true }),
   );
+  const c = await helpers.saveUser(
+    helpers.createUser({ email: `${randomUUID()}@example.invalid`, emailVerified: true }),
+  );
+  const unverified = await helpers.saveUser(
+    helpers.createUser({ email: `${randomUUID()}@example.invalid`, emailVerified: false }),
+  );
   const aLogin = await helpers.login({ userId: a.id });
   const bLogin = await helpers.login({ userId: b.id });
+  const cLogin = await helpers.login({ userId: c.id });
   await assert.rejects(requirePrincipal(auth, new Headers()));
   const aPrincipal = await requirePrincipal(auth, aLogin.headers);
   const bPrincipal = await requirePrincipal(auth, bLogin.headers);
+  const cPrincipal = await requirePrincipal(auth, cLogin.headers);
   assert.equal(aPrincipal.userId, a.id);
   assert.equal(bPrincipal.userId, b.id);
+  assert.equal(cPrincipal.userId, c.id);
   const aAccess = authorization(db, aPrincipal);
   const bAccess = authorization(db, bPrincipal);
+  const cAccess = authorization(db, cPrincipal);
   const registrations = await Promise.all([
     aAccess.registerTenant("CI tenant owner"),
     aAccess.registerTenant("CI tenant owner"),
@@ -72,6 +83,7 @@ try {
   await assert.rejects(bAccess.requireBot({ tenantId, botId }));
   const aManagement = managementRepository(db, aPrincipal);
   const bManagement = managementRepository(db, bPrincipal);
+  const cManagement = managementRepository(db, cPrincipal);
   const settings = {
     name: "CI configured bot",
     systemPrompt: null,
@@ -220,6 +232,427 @@ try {
   assert.equal(page.status, 200);
   assert((await page.text()).includes("Agent Platform"));
   console.log("Authenticated Vinext HTTP, management and directory checks passed");
+
+  // Membership and role lifecycle, including the owner invariant.
+  const cTenant = await cAccess.registerTenant("CI lifecycle tenant");
+  await assert.rejects(aManagement.listMembers(cTenant));
+  await assert.rejects(aManagement.addMember(cTenant, { email: a.email, role: "admin" }));
+  const invited = await cManagement.addMember(cTenant, { email: a.email, role: "admin" });
+  assert.equal(invited.user_id, a.id);
+  assert.equal(invited.role, "admin");
+  assert.equal(await aAccess.requireTenant(cTenant), cTenant);
+  await aManagement.listMembers(cTenant);
+  await aManagement.saveBot(cTenant, null, { ...settings, attachments: false });
+  await assert.rejects(aManagement.addMember(cTenant, { email: b.email, role: "member" }));
+  await assert.rejects(aManagement.setMemberRole(cTenant, a.id, { userId: a.id, role: "owner" }));
+  await assert.rejects(aManagement.removeMember(cTenant, c.id));
+  await assert.rejects(
+    cManagement.addMember(cTenant, { email: unverified.email, role: "member" }),
+    "unverified users cannot be added",
+  );
+  await assert.rejects(cManagement.addMember(cTenant, { email: a.email, role: "owner" }));
+  await assert.rejects(cManagement.removeMember(cTenant, c.id), "last owner cannot be removed");
+  await assert.rejects(cManagement.setMemberRole(cTenant, c.id, { userId: c.id, role: "admin" }));
+  await cManagement.setMemberRole(cTenant, a.id, { userId: a.id, role: "owner" });
+  await cManagement.setMemberRole(cTenant, c.id, { userId: c.id, role: "admin" });
+  await assert.rejects(cManagement.removeMember(cTenant, a.id), "admin cannot remove an owner");
+  await aManagement.removeMember(cTenant, c.id);
+  await assert.rejects(cAccess.requireTenant(cTenant), "removed member loses access");
+  const replacementTenant = await cAccess.registerTenant("CI replacement tenant");
+  assert.notEqual(replacementTenant, cTenant);
+
+  // Removing a member revokes tenant access on the next operation.
+  await aManagement.addMember(tenantId, { email: b.email, role: "admin" });
+  assert.equal(await bAccess.requireTenant(tenantId), tenantId);
+  await bManagement.saveBot(tenantId, null, { ...settings, attachments: false });
+  await aManagement.removeMember(tenantId, b.id);
+  await assert.rejects(bAccess.requireTenant(tenantId));
+  await assert.rejects(bManagement.listBots(tenantId));
+  await assert.rejects(bManagement.saveBot(tenantId, null, { ...settings, attachments: false }));
+
+  // Explicit capability revocation is tenant-scoped and enforced on later writes.
+  await bManagement.setGrants(tenantId, { ...grants, attachments: true });
+  await bManagement.setGrants(otherTenant, { ...grants, attachments: true });
+  await assert.rejects(aManagement.revokeGrants(tenantId), "tenant user cannot revoke grants");
+  assert.deepEqual(await bManagement.revokeGrants(tenantId), { tenantId, revoked: true });
+  const adminTenants = await bManagement.listAdminTenants();
+  assert.equal(adminTenants.find((tenant) => tenant.id === tenantId)?.attachments, false);
+  assert.equal(adminTenants.find((tenant) => tenant.id === otherTenant)?.attachments, true);
+  await assert.rejects(
+    aManagement.saveBot(tenantId, null, { ...settings, attachments: true }),
+    "revoked capability blocks subsequent writes",
+  );
+
+  // The same lifecycle over the real authenticated HTTP surface.
+  const memberPath = config.baseURL + "/api/v1/tenants/members";
+  const writeHeaders = new Headers([
+    ["origin", config.baseURL],
+    ["content-type", "application/json"],
+  ]);
+  const write = (path: string, headers: Headers, method: string, body: unknown) =>
+    fetch(path, {
+      method,
+      headers: new Headers([...headers, ...writeHeaders]),
+      body: JSON.stringify(body),
+    });
+  const noOrigin = await fetch(memberPath, {
+    method: "POST",
+    headers: new Headers([...aLogin.headers, ["content-type", "application/json"]]),
+    body: JSON.stringify({ tenantId, member: { email: c.email, role: "member" } }),
+  });
+  assert.equal(noOrigin.status, 403);
+  const addedHttp = await write(memberPath, aLogin.headers, "POST", {
+    tenantId,
+    member: { email: c.email, role: "member" },
+  });
+  assert.equal(addedHttp.status, 200);
+  const addedMember = (await addedHttp.json()) as { user_id: string; role: string };
+  assert.equal(addedMember.user_id, c.id);
+  assert.equal(addedMember.role, "member");
+  const memberList = await fetch(memberPath + "?" + new URLSearchParams({ tenantId }), {
+    headers: aLogin.headers,
+  });
+  assert.equal(memberList.status, 200);
+  assert((await memberList.text()).includes(c.email));
+  const memberWrite = await write(config.baseURL + "/api/v1/bots", cLogin.headers, "POST", {
+    tenantId,
+    settings: { ...settings, attachments: false },
+  });
+  assert.equal(memberWrite.status, 403);
+  assert.equal(
+    (
+      await write(memberPath, aLogin.headers, "PUT", {
+        tenantId,
+        member: { userId: c.id, role: "admin" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await write(memberPath, aLogin.headers, "DELETE", {
+        tenantId,
+        member: { userId: c.id },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(memberPath + "?" + new URLSearchParams({ tenantId }), {
+        headers: cLogin.headers,
+      })
+    ).status,
+    403,
+  );
+  await bManagement.setGrants(tenantId, { ...grants, attachments: true });
+  assert.equal(
+    (await write(config.baseURL + "/api/v1/admin/tenants", bLogin.headers, "DELETE", { tenantId }))
+      .status,
+    200,
+  );
+  const adminGrants = await fetch(config.baseURL + "/api/v1/admin/tenants", {
+    headers: bLogin.headers,
+  });
+  assert.equal(adminGrants.status, 200);
+  const grantRows = (await adminGrants.json()) as { id: string; attachments: boolean }[];
+  assert.equal(grantRows.find((row) => row.id === tenantId)?.attachments, false);
+  assert.equal(
+    (
+      await write(config.baseURL + "/api/v1/bots", aLogin.headers, "POST", {
+        tenantId,
+        settings: { ...settings, attachments: true },
+      })
+    ).status,
+    403,
+  );
+
+  // Connection lifecycle: encrypted credentials rotate in place, destinations link
+  // and unlink without losing history, identity replacement preserves the canonical
+  // conversation, and revocation gates later execution.
+  await aManagement.addMember(tenantId, { email: c.email, role: "member" });
+  const connectionBot = configured.id;
+  const connectionsPath = config.baseURL + "/api/v1/connections";
+  const destinationsPath = config.baseURL + "/api/v1/destinations";
+  const connectionQuery = "?" + new URLSearchParams({ tenantId, botId: connectionBot }).toString();
+  const createConnection = (headers: Headers, body: Record<string, unknown>) =>
+    write(connectionsPath, headers, "POST", { tenantId, botId: connectionBot, ...body });
+  const discordResponse = await createConnection(aLogin.headers, {
+    adapter: "discord",
+    name: "Discord support",
+    externalIdentity: "discord:owner",
+    credentials: { botToken: "discord-token-one", publicKey: "discord-key-one" },
+  });
+  assert.equal(discordResponse.status, 200);
+  const discordText = await discordResponse.text();
+  assert(!discordText.includes("discord-token-one"));
+  assert(!discordText.includes("discord-key-one"));
+  const discord = JSON.parse(discordText) as {
+    id: string;
+    active: boolean;
+    has_credentials: boolean;
+  };
+  assert.equal(discord.active, true);
+  assert.equal(discord.has_credentials, true);
+  assert.equal(
+    (
+      await createConnection(aLogin.headers, {
+        adapter: "whatsapp",
+        name: "Missing credentials",
+        externalIdentity: "whatsapp:missing",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await createConnection(aLogin.headers, {
+        adapter: "discord",
+        name: "Duplicate identity",
+        externalIdentity: "discord:owner",
+        credentials: { botToken: "other", publicKey: "other" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await fetch(connectionsPath + connectionQuery, { headers: cLogin.headers })).status,
+    200,
+  );
+  assert.equal(
+    (
+      await createConnection(cLogin.headers, {
+        adapter: "web",
+        name: "Member connection",
+        externalIdentity: "web:member",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await createConnection(bLogin.headers, {
+        adapter: "web",
+        name: "Platform admin without membership",
+        externalIdentity: "web:platform",
+      })
+    ).status,
+    403,
+  );
+  const whatsappResponse = await createConnection(aLogin.headers, {
+    adapter: "whatsapp",
+    name: "WhatsApp customer support",
+    externalIdentity: "whatsapp:owner",
+    credentials: {
+      accessToken: "whatsapp-token-one",
+      phoneNumberId: "phone-one",
+      verifyToken: "verify-one",
+    },
+  });
+  assert.equal(whatsappResponse.status, 200);
+  const whatsapp = (await whatsappResponse.json()) as { id: string };
+  const linkDestination = (
+    headers: Headers,
+    connectionId: string,
+    externalKey: string,
+    provider: boolean,
+  ) =>
+    write(destinationsPath, headers, "POST", {
+      tenantId,
+      botId: connectionBot,
+      connectionId,
+      externalKey,
+      provider,
+    });
+  const discordDestinationResponse = await linkDestination(
+    aLogin.headers,
+    discord.id,
+    "discord-provider-channel",
+    true,
+  );
+  assert.equal(discordDestinationResponse.status, 200);
+  const discordDestination = (await discordDestinationResponse.json()) as { id: string };
+  const whatsappDestinationResponse = await linkDestination(
+    aLogin.headers,
+    whatsapp.id,
+    "whatsapp-customer-channel",
+    false,
+  );
+  assert.equal(whatsappDestinationResponse.status, 200);
+  const whatsappDestination = (await whatsappDestinationResponse.json()) as { id: string };
+
+  // A provider-scoped secret saved for one connection must not resolve through another.
+  const isolationSecret = randomUUID();
+  const isolationOrigin = "https://service.example.invalid";
+  const isolationSave = await write(
+    config.baseURL + "/api/v1/bot-secrets",
+    aLogin.headers,
+    "POST",
+    {
+      scope: { tenantId, botId: connectionBot },
+      assignments: "ISOLATED=" + isolationSecret,
+      origin: isolationOrigin,
+      access: { kind: "provider", destinations: [discordDestination.id] },
+    },
+  );
+  assert.equal(isolationSave.status, 200);
+  const discordConversation = randomUUID();
+  const whatsappConversation = randomUUID();
+  await db.execute(sql`
+    INSERT INTO ap_conversations (tenant_id, bot_id, id, destination_id, external_thread)
+    VALUES (${tenantId}, ${connectionBot}, ${discordConversation}, ${discordDestination.id},
+        'discord-thread'),
+      (${tenantId}, ${connectionBot}, ${whatsappConversation}, ${whatsappDestination.id},
+        'whatsapp-thread')
+  `);
+  await db.execute(sql`
+    INSERT INTO ap_messages (tenant_id, bot_id, conversation_id, id, source_event,
+      direction, body, event_time)
+    VALUES (${tenantId}, ${connectionBot}, ${discordConversation}, ${randomUUID()},
+        'discord-event', 'incoming', 'Discord history', now()),
+      (${tenantId}, ${connectionBot}, ${whatsappConversation}, ${randomUUID()},
+        'whatsapp-event', 'incoming', 'WhatsApp history', now())
+  `);
+  assert(process.env.AGENT_VAULT_KEY);
+  const resolver = botVault(db, { tenantId, botId: connectionBot }, process.env.AGENT_VAULT_KEY);
+  assert.equal(
+    await resolver.resolveForRequest(discordConversation, "ISOLATED", isolationOrigin),
+    isolationSecret,
+  );
+  await assert.rejects(
+    resolver.resolveForRequest(whatsappConversation, "ISOLATED", isolationOrigin),
+    "provider destination scope must not cross connections",
+  );
+  assert.deepEqual(
+    await aManagement.connections.resolveCredentials({
+      tenantId,
+      botId: connectionBot,
+      connectionId: discord.id,
+    }),
+    { botToken: "discord-token-one", publicKey: "discord-key-one" },
+  );
+  assert.equal(
+    (
+      await write(connectionsPath, aLogin.headers, "PUT", {
+        tenantId,
+        botId: connectionBot,
+        connectionId: discord.id,
+        credentials: { botToken: "discord-token-two", publicKey: "discord-key-two" },
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual(
+    await aManagement.connections.resolveCredentials({
+      tenantId,
+      botId: connectionBot,
+      connectionId: discord.id,
+    }),
+    { botToken: "discord-token-two", publicKey: "discord-key-two" },
+  );
+  const replacedResponse = await write(connectionsPath, aLogin.headers, "PUT", {
+    tenantId,
+    botId: connectionBot,
+    connectionId: discord.id,
+    externalIdentity: "discord:replacement",
+  });
+  assert.equal(replacedResponse.status, 200);
+  assert.equal(
+    ((await replacedResponse.json()) as { external_identity: string }).external_identity,
+    "discord:replacement",
+  );
+  const [retainedHistory] = await db.execute<{ conversations: number; messages: number }>(sql`
+    SELECT
+      (SELECT count(*)::int FROM ap_conversations
+        WHERE tenant_id = ${tenantId} AND bot_id = ${connectionBot}
+          AND id = ${discordConversation}) AS conversations,
+      (SELECT count(*)::int FROM ap_messages
+        WHERE tenant_id = ${tenantId} AND bot_id = ${connectionBot}
+          AND conversation_id = ${discordConversation}) AS messages
+  `);
+  assert.deepEqual({ ...retainedHistory }, { conversations: 1, messages: 1 });
+  assert.equal(
+    await resolver.resolveForRequest(discordConversation, "ISOLATED", isolationOrigin),
+    isolationSecret,
+  );
+  assert.equal(
+    (
+      await write(destinationsPath, aLogin.headers, "DELETE", {
+        tenantId,
+        botId: connectionBot,
+        destinationId: whatsappDestination.id,
+      })
+    ).status,
+    200,
+  );
+  const relinkedResponse = await linkDestination(
+    aLogin.headers,
+    whatsapp.id,
+    "whatsapp-customer-channel",
+    false,
+  );
+  assert.equal(relinkedResponse.status, 200);
+  assert.equal(
+    ((await relinkedResponse.json()) as { id: string }).id,
+    whatsappDestination.id,
+    "unlinking is reversible without replacing the destination row",
+  );
+  const revokeResponse = await write(connectionsPath, aLogin.headers, "DELETE", {
+    tenantId,
+    botId: connectionBot,
+    connectionId: discord.id,
+  });
+  assert.equal(revokeResponse.status, 200);
+  assert.deepEqual(await revokeResponse.json(), {
+    connectionId: discord.id,
+    revoked: true,
+    destinations: 1,
+  });
+  const listed = (await (
+    await fetch(connectionsPath + connectionQuery, { headers: aLogin.headers })
+  ).json()) as {
+    connections: {
+      id: string;
+      revoked_at: string | null;
+      destinations: { active: boolean }[];
+    }[];
+  };
+  const revoked = listed.connections.find((row) => row.id === discord.id);
+  assert(revoked);
+  assert(revoked.revoked_at);
+  assert.equal(revoked.destinations[0]?.active, false);
+  await assert.rejects(
+    aManagement.connections.resolveCredentials({
+      tenantId,
+      botId: connectionBot,
+      connectionId: discord.id,
+    }),
+    "revoked connection credentials are unavailable",
+  );
+  await assert.rejects(
+    resolver.resolveForRequest(discordConversation, "ISOLATED", isolationOrigin),
+    "revoked connection stops secret-bearing execution",
+  );
+  assert.equal(
+    (
+      await write(connectionsPath, aLogin.headers, "PUT", {
+        tenantId,
+        botId: connectionBot,
+        connectionId: discord.id,
+        externalIdentity: "discord:after-revocation",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await linkDestination(aLogin.headers, discord.id, "discord-after-revoke", true)).status,
+    403,
+  );
+  await aManagement.removeMember(tenantId, c.id);
+  console.log(
+    "Encrypted connection lifecycle, rotation, identity replacement, unlink and revocation passed",
+  );
+
   await db.execute(sql`DELETE FROM ap_platform_admins WHERE user_id = ${b.id}`);
   await assert.rejects(bAccess.requirePlatformAdmin());
   await db.execute(sql`DELETE FROM ap_auth_session WHERE user_id = ${a.id}`);
