@@ -49,7 +49,8 @@ jobs:
           BASE = re.compile(r"prototype-[A-Za-z0-9][A-Za-z0-9._-]*\Z")
           LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
           SHA = re.compile(r"[0-9a-f]{40}\Z")
-          MAX_FILES, MAX_BLOB, MAX_TOTAL = 500, 5*1024*1024, 50*1024*1024
+          # Showcase videos are expected; keep the aggregate submission cap unchanged.
+          MAX_FILES, MAX_BLOB, MAX_TOTAL = 500, 25*1024*1024, 50*1024*1024
           class Reject(Exception):
               pass
           class NoRedirect(HTTPRedirectHandler):
@@ -261,6 +262,7 @@ jobs:
                   raise AssertionError("Expected rejection")
               assert BASE.fullmatch("prototype-gsoc-2030")
               assert BASE.fullmatch("prototype-sandbox")
+              assert MAX_FILES == 500 and MAX_BLOB == 25*1024*1024 and MAX_TOTAL == 50*1024*1024
               blob=("blob","100644","a"*40,1)
               isolated_base({"README.md":blob,"PROTOTYPE/[username]/.gitkeep":blob})
               rejected(lambda: isolated_base({"README.md":blob}))
