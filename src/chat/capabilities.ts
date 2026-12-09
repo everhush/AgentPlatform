@@ -30,7 +30,9 @@ export const platformCapabilities: Readonly<Record<Platform, CapabilitySet>> = {
     directMessages: yes("Delivered over the Gateway; needs the Message Content intent."),
     groups: yes("Server channels the bot can read, delivered over the Gateway."),
     mentions: yes("User mentions, and role mentions when role ids are configured."),
-    replies: yes("The reply reference is available as message.replyTo."),
+    replies: yes(
+      "The 4.45.0 adapter does not populate message.replyTo; reading a reply reference needs raw-payload parsing, planned for the history and reply-reference PR.",
+    ),
     threads: yes("Discord threads are separate adapter threads."),
     edits: yes("Messages can be edited."),
     outboundInitiation: yes("The bot can post to a channel or open a DM."),
@@ -39,7 +41,9 @@ export const platformCapabilities: Readonly<Record<Platform, CapabilitySet>> = {
     directMessages: yes("1:1 conversations with the business number."),
     groups: no("The Cloud API adapter models only 1:1 conversations."),
     mentions: no("There are no mentions in 1:1 conversations."),
-    replies: yes("Inbound messages can carry a reply context."),
+    replies: yes(
+      "The 4.45.0 adapter does not populate message.replyTo; reading a reply reference needs raw-payload parsing, planned for the history and reply-reference PR.",
+    ),
     threads: no("There are no threads."),
     edits: no("WhatsApp cannot edit or delete sent messages."),
     outboundInitiation: no(

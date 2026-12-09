@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { Chat } from "chat";
 import { test } from "vite-plus/test";
+import { overlapSettings } from "../agent/channels/chat.ts";
 import { registerHandlers, type HandlerOptions } from "../src/chat/handlers.ts";
 import type { ConnectionScope } from "../src/chat/scope.ts";
 import { FakeAdapter } from "./support/fake-adapter.ts";
@@ -26,10 +27,12 @@ async function setup(
   extra: Partial<HandlerOptions> = {},
 ) {
   const adapters = Object.fromEntries(names.map((name) => [name, new FakeAdapter(name)]));
+  const state = createMemoryState();
   const bot = new Chat({
     userName: "bot",
     adapters,
-    state: createMemoryState(),
+    state,
+    concurrency: overlapSettings.concurrency,
     logger: "silent",
   });
   const turns: Turn[] = [];
@@ -46,7 +49,7 @@ async function setup(
     ...extra,
   });
   await bot.initialize();
-  return { adapters, turns };
+  return { adapters, turns, state };
 }
 
 test("a direct message always starts a turn, with the originating thread and a scoped key", async () => {
@@ -94,12 +97,12 @@ test("groups require a mention by default and ignore other messages", async () =
   assert.equal(turns.length, 1);
 });
 
-test("in a subscribed group thread, only mentions and replies to the bot continue the turn", async () => {
+test("in a subscribed group thread, only mentions continue the turn", async () => {
   const { adapters, turns } = await setup(true);
   await adapters.discord!.receive({ id: "m1", text: "@bot hi", mention: true });
   await adapters.discord!.receive({ id: "m2", text: "side conversation" });
   assert.equal(turns.length, 1);
-  await adapters.discord!.receive({ id: "m3", text: "and one more", replyToBot: true });
+  await adapters.discord!.receive({ id: "m3", text: "@bot and one more", mention: true });
   assert.equal(turns.length, 2);
 });
 
@@ -133,4 +136,53 @@ test("a failing send does not block the next event", async () => {
   await adapters.discord!.receive({ id: "m1", text: "boom", dm: true }).catch(() => undefined);
   await adapters.discord!.receive({ id: "m2", text: "next", dm: true });
   assert.deepEqual(seen, ["boom", "next"]);
+});
+
+test("an author flagged as a bot, other than this bot, never starts a turn", async () => {
+  const { adapters, turns } = await setup(false);
+  await adapters.discord!.receive({
+    id: "m1",
+    text: "automated",
+    dm: true,
+    author: "other-bot",
+    isBot: true,
+  });
+  await adapters.discord!.receive({
+    id: "m2",
+    text: "automated in a group",
+    author: "other-bot",
+    isBot: true,
+  });
+  assert.equal(turns.length, 0);
+  await adapters.discord!.receive({ id: "m3", text: "human", dm: true });
+  assert.equal(turns.length, 1);
+});
+
+test("the thread is subscribed when a turn is accepted, and not when the message is ignored", async () => {
+  const { adapters, turns, state } = await setup(true);
+  await adapters.discord!.receive({ id: "m1", text: "chatter" });
+  assert.equal(await state.isSubscribed("discord:room:t"), false);
+  await adapters.discord!.receive({ id: "m2", text: "@bot hello", mention: true });
+  assert.equal(turns.length, 1);
+  assert.equal(await state.isSubscribed("discord:room:t"), true);
+});
+
+test("a message arriving while the first handler is still running also reaches the handler", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started: string[] = [];
+  const { adapters } = await setup(true, ["discord"], {
+    send: async (text) => {
+      started.push(text);
+      if (text === "first") await gate;
+    },
+  });
+  const first = adapters.discord!.receive({ id: "m1", text: "first", dm: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await adapters.discord!.receive({ id: "m2", text: "second", dm: true });
+  assert.deepEqual(started, ["first", "second"]);
+  release();
+  await first;
 });

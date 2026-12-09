@@ -6,7 +6,7 @@ export interface InboundSpec {
   readonly text: string;
   readonly dm?: boolean;
   readonly mention?: boolean;
-  readonly replyToBot?: boolean;
+  readonly isBot?: boolean;
   readonly channel?: string;
   readonly author?: string;
 }
@@ -42,12 +42,9 @@ export class FakeAdapter implements Adapter<{ channel: string; thread: string },
       channel: spec.dm ? "dm" : (spec.channel ?? "room"),
       thread: "t",
     });
-    const replyTo = spec.replyToBot
-      ? this.message("earlier-bot", threadId, "earlier", "bot")
-      : undefined;
     const message = this.message(spec.id, threadId, spec.text, spec.author ?? "user-1", {
       isMention: spec.mention === true,
-      replyTo,
+      isBot: spec.isBot === true,
     });
     await chat.processMessage(this, threadId, message);
   }
@@ -57,7 +54,7 @@ export class FakeAdapter implements Adapter<{ channel: string; thread: string },
     threadId: string,
     text: string,
     author: string,
-    extra: { isMention?: boolean; replyTo?: Message<Raw> | undefined } = {},
+    extra: { isMention?: boolean; isBot?: boolean } = {},
   ): Message<Raw> {
     const isMe = author === "bot";
     return new Message<Raw>({
@@ -66,11 +63,16 @@ export class FakeAdapter implements Adapter<{ channel: string; thread: string },
       text,
       formatted: parseMarkdown(text),
       raw: { text },
-      author: { userId: author, userName: author, fullName: author, isBot: isMe, isMe },
+      author: {
+        userId: author,
+        userName: author,
+        fullName: author,
+        isBot: isMe || extra.isBot === true,
+        isMe,
+      },
       metadata: { dateSent: new Date(0), edited: false },
       attachments: [],
       ...(extra.isMention === undefined ? {} : { isMention: extra.isMention }),
-      ...(extra.replyTo ? { replyTo: extra.replyTo } : {}),
     });
   }
 

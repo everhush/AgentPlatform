@@ -39,7 +39,6 @@ export function registerHandlers(bot: HandlerRegistry, options: HandlerOptions):
       {
         isDirectMessage: thread.isDM,
         isMention: message.isMention === true,
-        isReplyToBot: message.replyTo?.author.isMe === true,
       },
       requireMention,
     );

@@ -22,10 +22,9 @@ test("WhatsApp reports groups, edits and mentions as unsupported with an explici
 });
 
 test("mention policy", () => {
-  const group = { isDirectMessage: false, isMention: false, isReplyToBot: false };
+  const group = { isDirectMessage: false, isMention: false };
   assert.equal(shouldRespond({ ...group, isDirectMessage: true }, true), true);
   assert.equal(shouldRespond(group, true), false);
   assert.equal(shouldRespond({ ...group, isMention: true }, true), true);
-  assert.equal(shouldRespond({ ...group, isReplyToBot: true }, true), true);
   assert.equal(shouldRespond(group, false), true);
 });
