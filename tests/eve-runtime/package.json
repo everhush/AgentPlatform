@@ -1,0 +1,14 @@
+{
+  "name": "agent-platform-ci-eve-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "eve": "1.6.0",
+    "chat": "4.45.0",
+    "@chat-adapter/web": "4.45.0",
+    "@chat-adapter/state-pg": "4.45.0",
+    "@workflow/world-postgres": "5.5.0",
+    "@ai-sdk/openai": "4.0.117",
+    "ai": "7.0.172"
+  }
+}
