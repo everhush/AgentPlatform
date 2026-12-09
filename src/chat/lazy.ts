@@ -1,8 +1,7 @@
 import type { Adapter, ChatInstance, StateAdapter } from "chat";
 
-// `eve build` evaluates agent/channels/*.ts to discover webhook routes, so the module must not
-// read credentials or open connections while it is evaluated. These proxies keep the adapter
-// names (and so the routes) fixed and create the real object on first use at runtime.
+// `eve build` evaluates the channel module, which must not read credentials or open connections.
+// These proxies keep the adapter names (and routes) fixed and create the real object on first use.
 
 type Anything = Record<string | symbol, unknown>;
 
@@ -13,8 +12,8 @@ function forward(target: Anything, prop: string | symbol) {
     : value;
 }
 
-// `create` returns undefined when the platform is not configured: the route then answers 404.
-// It may throw (for example for partial configuration); that surfaces at runtime, per request.
+// `create` returns undefined when unconfigured (the route answers 404). It may throw for partial
+// configuration; that surfaces per request at runtime.
 export function lazyAdapter(name: string, create: () => Adapter | undefined): Adapter {
   let delegate: Adapter | undefined;
   let chat: ChatInstance | undefined;
@@ -47,7 +46,7 @@ export function lazyAdapter(name: string, create: () => Adapter | undefined): Ad
   });
 }
 
-// The state adapter connects to PostgreSQL; build it only when the first method is called.
+// Connects to PostgreSQL, so build it only on the first method call.
 export function lazyState(create: () => StateAdapter): StateAdapter {
   let delegate: StateAdapter | undefined;
   return new Proxy({} as StateAdapter, {

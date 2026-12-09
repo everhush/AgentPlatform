@@ -18,9 +18,8 @@ export interface PostedMessage {
 
 type Raw = { text: string };
 
-// A Chat SDK adapter that talks to nothing: it records what the bot posts and injects inbound
-// messages through the Chat instance, exactly as a real adapter's webhook handler does. Thread ids
-// are "<name>:<channel>:<thread>"; direct messages use the channel "dm".
+// Talks to nothing: records what the bot posts and injects inbound messages through the Chat
+// instance, as a real webhook handler does. Thread ids are "<name>:<channel>:<thread>", DMs use "dm".
 export class FakeAdapter implements Adapter<{ channel: string; thread: string }, Raw> {
   readonly userName = "bot";
   readonly botUserId = "bot-user";

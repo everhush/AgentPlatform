@@ -3,9 +3,8 @@ import { defineAgent } from "eve";
 import { defineDynamic } from "eve/models";
 import { parseAiConfig } from "../src/config/ai.ts";
 
-// The model comes from CHATBOT_AI_CONFIG and is resolved when a model call is made, so building
-// the image needs no credentials. A missing or invalid configuration fails the turn and is
-// reported; there is no fallback to another provider.
+// Resolved at call time so building the image needs no credentials. A missing or invalid
+// CHATBOT_AI_CONFIG fails the turn; there is no fallback provider.
 export default defineAgent({
   model: defineDynamic(() => {
     const config = parseAiConfig(process.env.CHATBOT_AI_CONFIG);

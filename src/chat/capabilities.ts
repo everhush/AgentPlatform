@@ -1,6 +1,5 @@
-// What each messaging platform can do through its Chat SDK adapter. Entries come from the adapter
-// package documentation and type definitions (see docs/research-notes.md); none was exercised
-// against a live platform. Unsupported operations fail with an explicit error, never silently.
+// What each platform can do through its Chat SDK adapter, from the adapter docs and types. None was
+// exercised against a live platform. Unsupported operations fail with an explicit error.
 
 export type Platform = "discord" | "whatsapp";
 

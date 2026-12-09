@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-// CHATBOT_AI_CONFIG: one JSON object. base_url is required; model and api_key only when the
-// endpoint needs them. No provider selector and no default endpoint.
+// CHATBOT_AI_CONFIG: one JSON object; base_url is required. No provider selector, no default.
 const aiConfigSchema = z
   .object({
     base_url: z.url(),

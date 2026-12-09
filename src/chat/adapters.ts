@@ -16,8 +16,7 @@ const required: Record<Platform, readonly string[]> = {
   ],
 };
 
-// A platform is enabled when any of its variables is set; then all of them must be set. Only
-// variable names appear in errors, never values.
+// Enabled when any of its variables is set; then all must be set. Errors name variables only.
 export function enabledPlatforms(env: Env = process.env): Platform[] {
   const platforms: Platform[] = [];
   for (const platform of Object.keys(required) as Platform[]) {
@@ -32,8 +31,7 @@ export function enabledPlatforms(env: Env = process.env): Platform[] {
   return platforms;
 }
 
-// Undefined when the platform has no configuration. Credentials come from the environment
-// (Kubernetes Secrets) and are passed explicitly.
+// Undefined when the platform has no configuration.
 export function createPlatformAdapter(platform: Platform, env: Env = process.env) {
   if (!enabledPlatforms(env).includes(platform)) return undefined;
   if (platform === "discord") {
@@ -54,8 +52,7 @@ export function createPlatformAdapter(platform: Platform, env: Env = process.env
   });
 }
 
-// Both platforms are always declared, so the webhook routes /eve/v1/discord and /eve/v1/whatsapp
-// exist whatever the build environment holds. A platform without configuration answers 404.
+// Both routes are always declared; an unconfigured platform answers 404.
 export function createAdapters(env?: Env): Record<Platform, Adapter> {
   const lookup = () => env ?? process.env;
   return {

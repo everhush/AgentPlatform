@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { isPlatform, type Platform } from "./capabilities.ts";
 
-// The trusted identity of the connection an event arrived on. It comes from the registered adapter
-// (by name) and server-side configuration, never from message text or model output.
+// Identity of the connection an event arrived on: from the adapter name and server configuration,
+// never from message text or model output.
 export interface ConnectionScope {
   readonly platform: Platform;
   readonly tenantId: string;
@@ -12,10 +12,9 @@ export interface ConnectionScope {
 // EVE accepts delivery idempotency keys of 1 to 256 characters.
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 256;
 
-// Distinct per platform, tenant, bot and platform message id, so the same platform message id seen
-// by two bots (or two tenants) can never be treated as one delivery. Each part is percent-encoded
-// before joining, so a ":" inside a value cannot shift a boundary. A key that would exceed EVE's
-// limit is replaced by a SHA-256 of the encoded key, which keeps it deterministic.
+// Per platform, tenant, bot and message id, so two bots never share a delivery. Parts are
+// percent-encoded so a ":" in a value cannot shift a boundary. Over EVE's limit, the key becomes a
+// SHA-256 of the encoded key, which stays deterministic.
 export function idempotencyKey(scope: ConnectionScope, messageId: string): string {
   const key = [scope.platform, scope.tenantId, scope.botId, messageId]
     .map((part) => encodeURIComponent(part))
@@ -26,9 +25,8 @@ export function idempotencyKey(scope: ConnectionScope, messageId: string): strin
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-// Interim, single-connection scope from deployment configuration. The connection registry
-// supplies this per connection. A missing variable is logged by name (never by value) so the
-// failure is visible in the logs, not only in the thrown error.
+// Interim single-connection scope; the connection registry replaces it. A missing variable is
+// logged by name only, so the failure shows in the logs and not just in the error.
 export function scopeFromEnvironment(
   adapterName: string,
   env: Env = process.env,
