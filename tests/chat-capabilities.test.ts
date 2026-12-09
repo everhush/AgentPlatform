@@ -3,7 +3,6 @@ import { test } from "vite-plus/test";
 import {
   UnsupportedCapabilityError,
   platformCapabilities,
-  platformOfThread,
   requireCapability,
   supports,
 } from "../src/chat/capabilities.ts";
@@ -20,12 +19,6 @@ test("WhatsApp reports groups, edits and mentions as unsupported with an explici
   assert.throws(() => requireCapability("whatsapp", "edits"), UnsupportedCapabilityError);
   assert.throws(() => requireCapability("whatsapp", "outboundInitiation"), /24 hours/);
   assert.doesNotThrow(() => requireCapability("discord", "groups"));
-});
-
-test("a thread's platform comes from the adapter's own thread id", () => {
-  assert.equal(platformOfThread("discord:guild:channel:thread"), "discord");
-  assert.equal(platformOfThread("whatsapp:123:456"), "whatsapp");
-  assert.throws(() => platformOfThread("telegram:1:2"));
 });
 
 test("mention policy", () => {

@@ -72,11 +72,3 @@ export function requireCapability(platform: Platform, capability: Capability): v
   const record = platformCapabilities[platform][capability];
   if (!record.supported) throw new UnsupportedCapabilityError(platform, capability, record.note);
 }
-
-// Chat SDK thread ids start with the adapter's platform name, for example "discord:..." and
-// "whatsapp:...". Registered adapter names equal the platform names.
-export function platformOfThread(threadId: string): Platform {
-  const prefix = threadId.split(":", 1)[0] ?? "";
-  if (!isPlatform(prefix)) throw new Error("Thread belongs to an unsupported platform");
-  return prefix;
-}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { createAdapters, enabledPlatforms } from "../src/chat/adapters.ts";
+import { createPlatformAdapter, enabledPlatforms } from "../src/chat/adapters.ts";
 import { parseAiConfig } from "../src/config/ai.ts";
 
 test("CHATBOT_AI_CONFIG requires base_url and rejects unknown keys without echoing values", () => {
@@ -21,7 +21,6 @@ test("CHATBOT_AI_CONFIG requires base_url and rejects unknown keys without echoi
 
 test("a platform is enabled only with all of its variables, and errors name variables only", () => {
   assert.deepEqual(enabledPlatforms({}), []);
-  assert.throws(() => createAdapters({}), /No messaging platform/);
   const partial = { DISCORD_BOT_TOKEN: "token-value" };
   assert.throws(() => enabledPlatforms(partial), /DISCORD_PUBLIC_KEY/);
   try {
@@ -36,5 +35,6 @@ test("a platform is enabled only with all of its variables, and errors name vari
     WHATSAPP_VERIFY_TOKEN: "d",
   };
   assert.deepEqual(enabledPlatforms(whatsapp), ["whatsapp"]);
-  assert.deepEqual(Object.keys(createAdapters(whatsapp)), ["whatsapp"]);
+  assert.equal(createPlatformAdapter("whatsapp", whatsapp)?.name, "whatsapp");
+  assert.equal(createPlatformAdapter("discord", whatsapp), undefined);
 });

@@ -1,6 +1,6 @@
 import type { Message, Thread } from "chat";
-import { platformOfThread, type Platform } from "./capabilities.ts";
 import { shouldRespond } from "./mention-policy.ts";
+import { idempotencyKey, type ConnectionScope } from "./scope.ts";
 
 type Handler = (thread: Thread, message: Message) => Promise<void> | void;
 
@@ -20,11 +20,10 @@ export type SendTurn = (
 
 export interface HandlerOptions {
   readonly send: SendTurn;
-  // Resolved by trusted server-side code from the adapter's own thread; never from message text.
-  readonly requireMention: (context: {
-    platform: Platform;
-    threadId: string;
-  }) => Promise<boolean> | boolean;
+  // Trusted identity of the connection the thread belongs to, resolved from the registered
+  // adapter's name (and its own thread), never from message text. Throws when unresolvable.
+  readonly scopeOf: (context: { adapterName: string; threadId: string }) => ConnectionScope;
+  readonly requireMention: (scope: ConnectionScope, threadId: string) => Promise<boolean> | boolean;
 }
 
 // Every accepted event is handed to EVE through `send` with the originating thread, so the reply
@@ -34,8 +33,8 @@ export function registerHandlers(bot: HandlerRegistry, options: HandlerOptions):
   async function turn(thread: Thread, message: Message): Promise<void> {
     if (message.author.isMe || message.author.isBot === true) return;
     if (!message.text.trim()) return;
-    const platform = platformOfThread(thread.id);
-    const requireMention = await options.requireMention({ platform, threadId: thread.id });
+    const scope = options.scopeOf({ adapterName: thread.adapter.name, threadId: thread.id });
+    const requireMention = await options.requireMention(scope, thread.id);
     const responds = shouldRespond(
       {
         isDirectMessage: thread.isDM,
@@ -46,7 +45,11 @@ export function registerHandlers(bot: HandlerRegistry, options: HandlerOptions):
     );
     if (!responds) return;
     await thread.subscribe();
-    await options.send(message.text, { thread, idempotencyKey: message.id, auth: null });
+    await options.send(message.text, {
+      thread,
+      idempotencyKey: idempotencyKey(scope, message.id),
+      auth: null,
+    });
   }
 
   bot.onDirectMessage((thread, message) => turn(thread, message));
