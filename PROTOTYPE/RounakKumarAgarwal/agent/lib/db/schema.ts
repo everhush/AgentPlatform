@@ -259,3 +259,22 @@ export const botSecrets = pgTable(
   },
   (t) => [uniqueIndex("bot_secrets_bot_name").on(t.botId, t.name)],
 );
+
+// A bot's own AI-compatible endpoint (spec §7.3 "Per-bot AI provider"). When a validated row exists it
+// replaces CHATBOT_AI_CONFIG for that bot; deleting it restores the shared default. The API key is
+// encrypted like vault secrets and never returned; the model and the agent never see it.
+export const botAiProviders = pgTable(
+  "bot_ai_providers",
+  {
+    id: id(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id),
+    botId: uuid("bot_id").notNull().references(() => bots.id),
+    baseUrl: text("base_url").notNull(),
+    model: text("model"),
+    apiKeyCiphertext: text("api_key_ciphertext"), // base64(iv | tag | encrypted key); null = no key
+    validatedAt: timestamp("validated_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("bot_ai_providers_bot").on(t.botId)],
+);

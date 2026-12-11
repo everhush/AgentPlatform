@@ -7,6 +7,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { hasRole, roleIn, type Role } from "../../agent/lib/auth.js";
 import * as d from "../../agent/lib/dashboard.js";
+import * as ai from "../../agent/lib/ai-provider.js";
 import * as vault from "../../agent/lib/vault.js";
 import type { Env } from "./index.js";
 
@@ -190,6 +191,37 @@ api.delete("/bots/:botId/secrets/:secretId", async (c) => {
   if (!access) return forbidden(c);
   const ok = await vault.removeSecret(access.tenantId, access.botId, c.req.param("secretId"));
   return ok ? c.json({ ok }) : c.json({ error: "Not found" }, 404);
+});
+
+// ---------- Per-bot AI provider (admins; the API key is write-only) ----------
+
+/** The bot's override, or null when it uses the deployment's shared AI configuration. */
+api.get("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  return c.json({ provider: await ai.getAiProvider(access.tenantId, access.botId) });
+});
+
+/** Validates the endpoint with a real request, then saves it. apiKey: omit to keep, null to remove. */
+api.put("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const input = await body(c, z.object({
+    baseUrl: z.string().trim().min(8).max(500),
+    model: z.string().trim().max(200).nullable().optional(),
+    apiKey: z.string().max(4000).nullable().optional(),
+  }));
+  if (input instanceof Response) return input;
+  const result = await ai.saveAiProvider(access.tenantId, access.botId, input);
+  return result.ok ? c.json({ provider: result.provider }) : c.json({ error: result.error }, 400);
+});
+
+/** Removes the override: the bot goes back to the shared configuration. */
+api.delete("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const ok = await ai.removeAiProvider(access.tenantId, access.botId);
+  return ok ? c.json({ ok }) : c.json({ error: "This bot already uses the shared configuration" }, 404);
 });
 
 // ---------- Chat view history (your own conversations only) ----------

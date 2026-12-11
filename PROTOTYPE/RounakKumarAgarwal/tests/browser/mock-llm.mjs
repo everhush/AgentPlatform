@@ -1,9 +1,17 @@
 // A stand-in OpenAI-compatible model for tests: replies "Mock reply to: <message>" (streamed or not).
-// Never used in a deployment.
+// Never used in a deployment. For the per-bot AI provider tests it also:
+//   - remembers the last request's path, model and key (GET /__last)
+//   - answers 401 to the key "bad-key", and 500 to any path containing /fail/
 import http from "node:http";
+let lastRequest = null;
 http.createServer(async (req, res) => {
+  if (req.method === "GET" && req.url === "/__last") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(lastRequest)); }
   let body = ""; for await (const c of req) body += c;
+  const auth = req.headers.authorization ?? null;
   const j = body ? JSON.parse(body) : {};
+  lastRequest = { path: req.url, model: j.model ?? null, auth };
+  if (auth === "Bearer bad-key") { res.writeHead(401, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "invalid api key" } })); }
+  if (req.url.includes("/fail/")) { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "upstream down" } })); }
   const last = [...(j.messages ?? [])].reverse().find((m) => m.role === "user");
   const lastText = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
   const text = /Answer with exactly YES or NO/.test(lastText) ? "YES" : `Mock reply to: ${lastText.slice(-80)}`;

@@ -5,7 +5,8 @@ import { canEdit, type BotView, type Grants } from "../lib/types";
 import { ErrorAlert, Loading, PageHeader, useAction, useLoad } from "../lib/ui";
 import { ChatView } from "./ChatView";
 
-const tabs = ["Chat", "Settings", "Channels", "Context", "Secrets", "Requests"] as const;
+const tabs = ["Chat", "Settings", "Channels", "Context", "Secrets", "AI provider", "Requests"] as const;
+const adminTabs: readonly Tab[] = ["Secrets", "AI provider"];
 type Tab = (typeof tabs)[number];
 
 /** One bot: chat with it, and (admins) manage its settings, channels and shared context. */
@@ -22,7 +23,7 @@ export function BotPage({ botId }: { botId: string }) {
         subtitle={<><Link to={`/t/${v.tenant.id}`} className="link">{v.tenant.name}</Link> · you are {v.role}</>}
       />
       <div role="tablist" className="tabs tabs-box mb-4 w-fit flex-wrap">
-        {tabs.filter((t) => t !== "Secrets" || canEdit(v.role)).map((t) => (
+        {tabs.filter((t) => !adminTabs.includes(t) || canEdit(v.role)).map((t) => (
           <button key={t} role="tab" className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t}</button>
         ))}
       </div>
@@ -31,6 +32,7 @@ export function BotPage({ botId }: { botId: string }) {
       {tab === "Channels" && <Channels view={v} reload={view.reload} />}
       {tab === "Context" && <Context view={v} reload={view.reload} />}
       {tab === "Secrets" && <Secrets view={v} />}
+      {tab === "AI provider" && <AiProvider view={v} />}
       {tab === "Requests" && <Requests view={v} />}
     </div>
   );
@@ -308,6 +310,96 @@ function Secrets({ view }: { view: BotView }) {
           <div><button className="btn btn-primary btn-sm" disabled={action.busy}>Save secrets</button></div>
           {saved && <div className="alert alert-success text-sm">{saved}</div>}
           <ErrorAlert error={action.error ?? secrets.error} />
+        </div>
+      </form>
+    </div>
+  );
+}
+
+interface AiProviderView {
+  baseUrl: string;
+  model: string | null;
+  hasApiKey: boolean;
+  validatedAt: string;
+}
+
+/** The bot's own AI endpoint (admins). Saving tests it first; the key is write-only. */
+function AiProvider({ view }: { view: BotView }) {
+  const current = useLoad(() => api<{ provider: AiProviderView | null }>(`/bots/${view.bot.id}/ai-provider`), [view.bot.id]);
+  const p = current.data?.provider ?? null;
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [removeKey, setRemoveKey] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAction();
+  useEffect(() => {
+    setBaseUrl(p?.baseUrl ?? "");
+    setModel(p?.model ?? "");
+    setApiKey("");
+    setRemoveKey(false);
+  }, [p?.baseUrl, p?.model, p?.validatedAt]);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    // Empty key field keeps the saved key; "remove key" clears it.
+    const key = removeKey ? null : apiKey ? apiKey : undefined;
+    if (await action.run(() => api(`/bots/${view.bot.id}/ai-provider`, { method: "PUT", json: { baseUrl, model: model || null, ...(key !== undefined ? { apiKey: key } : {}) } }))) {
+      setNotice("Endpoint answered; this bot now uses it.");
+      await current.reload();
+    }
+  };
+  const reset = async () => {
+    setNotice(null);
+    if (await action.run(() => api(`/bots/${view.bot.id}/ai-provider`, { method: "DELETE" }))) {
+      setNotice("Removed; this bot uses the shared configuration again.");
+      await current.reload();
+    }
+  };
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div className="card bg-base-100 shadow">
+        <div className="card-body gap-2">
+          <h3 className="font-semibold">Currently used</h3>
+          {current.data && !p && <p data-testid="ai-provider-status">Shared configuration of this deployment (<code>CHATBOT_AI_CONFIG</code>).</p>}
+          {p && (
+            <p data-testid="ai-provider-status">
+              Custom endpoint <code>{p.baseUrl}</code>{p.model && <> · model <code>{p.model}</code></>} · API key {p.hasApiKey ? "••••••••" : "none"} · checked {new Date(p.validatedAt).toLocaleString()}
+            </p>
+          )}
+          <p className="text-sm text-base-content/60">
+            A custom endpoint always wins for this bot. If it stops working, the bot reports the failure instead of quietly switching to the shared one.
+          </p>
+        </div>
+      </div>
+      <form onSubmit={save} className="card bg-base-100 shadow">
+        <div className="card-body gap-3">
+          <h3 className="font-semibold">{p ? "Change or rotate" : "Use this bot's own endpoint"}</h3>
+          <label className="form-control">
+            <span className="label-text mb-1">Base URL (OpenAI-compatible)</span>
+            <input className="input input-bordered w-full font-mono text-sm" placeholder="https://api.example.com/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required />
+          </label>
+          <label className="form-control max-w-md">
+            <span className="label-text mb-1">Model (if the endpoint needs one)</span>
+            <input className="input input-bordered font-mono text-sm" value={model} onChange={(e) => setModel(e.target.value)} />
+          </label>
+          <label className="form-control max-w-md">
+            <span className="label-text mb-1">API key (if the endpoint needs one)</span>
+            <input type="password" className="input input-bordered font-mono text-sm" autoComplete="off" value={apiKey} disabled={removeKey}
+              placeholder={p?.hasApiKey ? "saved; leave empty to keep it" : ""} onChange={(e) => setApiKey(e.target.value)} />
+          </label>
+          {p?.hasApiKey && (
+            <label className="label cursor-pointer justify-start gap-2">
+              <input type="checkbox" className="checkbox checkbox-sm" checked={removeKey} onChange={(e) => setRemoveKey(e.target.checked)} />
+              <span className="text-sm">Remove the saved key</span>
+            </label>
+          )}
+          <div className="flex gap-2">
+            <button className="btn btn-primary btn-sm" disabled={action.busy}>{action.busy ? "Testing…" : "Test and save"}</button>
+            {p && <button type="button" className="btn btn-ghost btn-sm" disabled={action.busy} onClick={reset}>Use shared configuration</button>}
+          </div>
+          {notice && <div className="alert alert-success text-sm">{notice}</div>}
+          <ErrorAlert error={action.error ?? current.error} />
         </div>
       </form>
     </div>

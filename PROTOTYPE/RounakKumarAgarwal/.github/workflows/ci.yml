@@ -8,6 +8,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # a stuck dependency download fails fast instead of hanging
     services:
       postgres:
         image: postgres:18
@@ -47,8 +48,13 @@ jobs:
             [ "$eve" != "000" ] && [ "$web" = "200" ] && break
             sleep 2
           done
+      # Playwright 1.48 needs a greenlet that does not build on the runner's default Python 3.14.
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
       - run: pip install playwright==1.48.0 && python -m playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: python3 tests/browser/ai_provider.py # per-bot AI provider (#17), incl. a chat turn through the bot's own endpoint
+      - run: npm run test:ai-provider
       - run: npm run test:isolation # after the browser checks, which create the web connection
       - if: always()
         uses: actions/upload-artifact@v4
@@ -56,4 +62,5 @@ jobs:
           name: browser-evidence
           path: |
             docs/browser-evidence
+            docs/evidence/issue-17
             *.log
