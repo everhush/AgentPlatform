@@ -61,7 +61,9 @@ export async function bootstrap(): Promise<{ tenantId: string; botId: string; co
       const [conn] = await tx
         .insert(connections)
         .values({ tenantId: tenant.id, botId: bot.id, platform: c.adapterName, adapterName: c.adapterName, externalIdentity: c.externalIdentity, credentialRef: c.credentialRef })
-        .onConflictDoUpdate({ target: [connections.platform, connections.externalIdentity], set: { status: "active" } })
+        // Keep an existing row as it is: a provider may have revoked, rotated or replaced it in the
+        // dashboard, and re-running setup must not quietly undo that.
+        .onConflictDoUpdate({ target: [connections.platform, connections.externalIdentity], set: { platform: c.adapterName } })
         .returning();
       scopes.push({ tenantId: tenant.id, botId: bot.id, connectionId: conn.id });
       // A destination belongs to the connection of the adapter named in its channel id.
@@ -115,12 +117,20 @@ export async function updateTenantGrants(tenantId: string, changes: TenantGrants
 // ---------- Connections and channels ----------
 
 /** Which tenant/bot the connection behind an adapter belongs to (only active ones). */
-export async function scopeForAdapter(adapterName: string): Promise<BotScope | null> {
+export async function scopeForAdapter(adapterName: string, threadId?: string): Promise<BotScope | null> {
+  if (adapterName === "web") return null;
+  // A WhatsApp thread names its business number ("whatsapp:<phone number id>:<user>"), and each
+  // number is its own connection: the conversation belongs to that number's bot only.
+  const number = adapterName === "whatsapp" && threadId?.startsWith("whatsapp:") ? threadId.split(":")[1] : null;
   const [row] = await db()
     .select({ tenantId: connections.tenantId, botId: connections.botId, connectionId: connections.id })
     .from(connections)
-    .where(and(eq(connections.adapterName, adapterName), eq(connections.status, "active")));
-  return adapterName === "web" ? null : (row ?? null);
+    .where(and(
+      eq(connections.adapterName, adapterName),
+      eq(connections.status, "active"),
+      ...(number ? [eq(connections.externalIdentity, number)] : []),
+    ));
+  return row ?? null;
 }
 
 export async function connectionById(scope: Owner, connectionId: string) {

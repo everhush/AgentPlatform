@@ -9,6 +9,7 @@ import { createWhatsAppAdapter } from "@chat-adapter/whatsapp";
 import { chatSdkChannel, messageContentOf } from "eve/channels/chat-sdk";
 import { webChatUser } from "../lib/auth.js";
 import { handleIncoming, type IncomingDeps } from "../lib/gateway.js";
+import { serveManyNumbers } from "../lib/whatsapp-numbers.js";
 
 // eve also loads this file at build time, when no secrets exist. Missing values become
 // placeholders so the build passes; an adapter without real credentials has no connection
@@ -46,13 +47,17 @@ const adapters = {
     applicationId: env("DISCORD_APPLICATION_ID", "unconfigured"),
     publicKey: env("DISCORD_PUBLIC_KEY", "0".repeat(64)),
   }),
-  whatsapp: createWhatsAppAdapter({
-    accessToken: env("WHATSAPP_ACCESS_TOKEN"),
-    appSecret: env("WHATSAPP_APP_SECRET"),
-    phoneNumberId: env("WHATSAPP_PHONE_NUMBER_ID", "unconfigured"),
-    verifyToken: env("WHATSAPP_VERIFY_TOKEN"),
-    userName: process.env.BOOTSTRAP_BOT_NAME ?? "Front Desk",
-  }),
+  // The deployment's number from WHATSAPP_*, plus every number providers add in the dashboard.
+  whatsapp: serveManyNumbers(
+    createWhatsAppAdapter({
+      accessToken: env("WHATSAPP_ACCESS_TOKEN"),
+      appSecret: env("WHATSAPP_APP_SECRET"),
+      phoneNumberId: env("WHATSAPP_PHONE_NUMBER_ID", "unconfigured"),
+      verifyToken: env("WHATSAPP_VERIFY_TOKEN"),
+      userName: process.env.BOOTSTRAP_BOT_NAME ?? "Front Desk",
+    }),
+    process.env.WHATSAPP_PHONE_NUMBER_ID || "unconfigured",
+  ),
   // The dashboard's Chat view. Signed-in users only; the gateway checks their tenant.
   web: new DashboardWebAdapter({
     userName: process.env.BOOTSTRAP_BOT_NAME ?? "Front Desk",

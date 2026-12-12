@@ -5,7 +5,8 @@ import { canEdit, type BotView, type Grants } from "../lib/types";
 import { ErrorAlert, Loading, PageHeader, useAction, useLoad } from "../lib/ui";
 import { ChatView } from "./ChatView";
 
-const tabs = ["Chat", "Settings", "Channels", "Context", "Secrets", "Requests"] as const;
+const tabs = ["Chat", "Settings", "Channels", "Context", "Secrets", "AI provider", "Requests"] as const;
+const adminTabs: readonly Tab[] = ["Secrets", "AI provider"];
 type Tab = (typeof tabs)[number];
 
 /** One bot: chat with it, and (admins) manage its settings, channels and shared context. */
@@ -22,7 +23,7 @@ export function BotPage({ botId }: { botId: string }) {
         subtitle={<><Link to={`/t/${v.tenant.id}`} className="link">{v.tenant.name}</Link> · you are {v.role}</>}
       />
       <div role="tablist" className="tabs tabs-box mb-4 w-fit flex-wrap">
-        {tabs.filter((t) => t !== "Secrets" || canEdit(v.role)).map((t) => (
+        {tabs.filter((t) => !adminTabs.includes(t) || canEdit(v.role)).map((t) => (
           <button key={t} role="tab" className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t}</button>
         ))}
       </div>
@@ -31,6 +32,7 @@ export function BotPage({ botId }: { botId: string }) {
       {tab === "Channels" && <Channels view={v} reload={view.reload} />}
       {tab === "Context" && <Context view={v} reload={view.reload} />}
       {tab === "Secrets" && <Secrets view={v} />}
+      {tab === "AI provider" && <AiProvider view={v} />}
       {tab === "Requests" && <Requests view={v} />}
     </div>
   );
@@ -107,33 +109,68 @@ function Channels({ view, reload }: { view: BotView; reload: () => Promise<void>
   };
   const remove = async (id: string) => (await action.run(() => api(`/bots/${view.bot.id}/destinations/${id}`, { method: "DELETE" }))) && reload();
   const setStatus = async (id: string, status: "active" | "revoked") => (await action.run(() => api(`/bots/${view.bot.id}/connections/${id}/status`, { method: "POST", json: { status } }))) && reload();
+  const [editing, setEditing] = useState<Editing | null>(null);
   return (
     <div className="space-y-6 max-w-4xl">
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Connections</h2>
-        <p className="text-sm text-base-content/70">The platform identities this bot speaks through. Discord and WhatsApp identities come from the deployment's adapter credentials; web chat is built in.</p>
+        <p className="text-sm text-base-content/70">
+          The platform identities this bot speaks through: your own WhatsApp Business number or Discord bot. Credentials are checked with the
+          platform before they are saved, stored encrypted and never shown again. Rotating, revoking or replacing an identity keeps the bot's
+          instructions, context and history.
+        </p>
         <div className="overflow-x-auto bg-base-100 rounded-box shadow">
           <table className="table">
-            <thead><tr><th>Platform</th><th>Identity</th><th>Status</th>{editable && <th />}</tr></thead>
+            <thead><tr><th>Platform</th><th>Identity</th><th>Credentials</th><th>Status</th>{editable && <th />}</tr></thead>
             <tbody>
               {view.connections.map((c) => (
-                <tr key={c.id}>
+                <tr key={c.id} data-testid={`connection-${c.externalIdentity}`}>
                   <td>{c.platform}</td>
-                  <td className="font-mono text-xs break-all">{c.externalIdentity}</td>
+                  <td>
+                    {c.displayName && <div>{c.displayName}</div>}
+                    <div className="font-mono text-xs break-all text-base-content/60">{c.externalIdentity}</div>
+                    {c.platform === "whatsapp" && c.webhookVerifyToken && c.status === "active" && (
+                      <div className="text-xs mt-1">
+                        Meta webhook: <code className="break-all">{`${window.location.origin}/eve/v1/whatsapp?connection=${c.id}`}</code>
+                        <br />Verify token: <code>{c.webhookVerifyToken}</code>
+                      </div>
+                    )}
+                  </td>
+                  <td className="text-xs">
+                    {c.credentialRef.startsWith("env:") ? "deployment environment" : c.platform === "web" ? "dashboard sign-in" : c.status === "active" ? "encrypted, write-only" : "deleted"}
+                    {c.verifiedAt && <div className="text-base-content/60">checked {new Date(c.verifiedAt).toLocaleString()}</div>}
+                  </td>
                   <td><span className={`badge ${c.status === "active" ? "badge-success" : "badge-ghost"}`}>{c.status}</span></td>
                   {editable && (
-                    <td className="text-right">
-                      {c.status === "active"
-                        ? <button className="btn btn-ghost btn-xs" onClick={() => setStatus(c.id, "revoked")}>Revoke</button>
-                        : <button className="btn btn-ghost btn-xs" onClick={() => setStatus(c.id, "active")}>Reactivate</button>}
+                    <td className="text-right whitespace-nowrap">
+                      {c.platform !== "web" && c.status !== "replaced" && (
+                        <>
+                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "rotate", identity: c.externalIdentity })}>Rotate</button>
+                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "replace", identity: c.externalIdentity })}>Replace</button>
+                        </>
+                      )}
+                      {c.status === "active" && <button className="btn btn-ghost btn-xs" onClick={() => setStatus(c.id, "revoked")}>Revoke</button>}
+                      {c.status === "revoked" && <button className="btn btn-ghost btn-xs" onClick={() => setStatus(c.id, "active")}>Reactivate</button>}
                     </td>
                   )}
                 </tr>
               ))}
-              {view.connections.length === 0 && <tr><td colSpan={4} className="text-base-content/60">No connections yet. Web chat creates one on first use.</td></tr>}
+              {view.connections.length === 0 && <tr><td colSpan={5} className="text-base-content/60">No connections yet. Web chat creates one on first use.</td></tr>}
             </tbody>
           </table>
         </div>
+        {editable && (
+          <ConnectionForm
+            key={editing ? `${editing.id}-${editing.mode}` : "add"}
+            botId={view.bot.id}
+            editing={editing}
+            onDone={async () => {
+              setEditing(null);
+              await reload();
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        )}
       </section>
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Linked channels</h2>
@@ -311,5 +348,173 @@ function Secrets({ view }: { view: BotView }) {
         </div>
       </form>
     </div>
+  );
+}
+
+interface AiProviderView {
+  baseUrl: string;
+  model: string | null;
+  hasApiKey: boolean;
+  validatedAt: string;
+}
+
+/** The bot's own AI endpoint (admins). Saving tests it first; the key is write-only. */
+function AiProvider({ view }: { view: BotView }) {
+  const current = useLoad(() => api<{ provider: AiProviderView | null }>(`/bots/${view.bot.id}/ai-provider`), [view.bot.id]);
+  const p = current.data?.provider ?? null;
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [removeKey, setRemoveKey] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAction();
+  useEffect(() => {
+    setBaseUrl(p?.baseUrl ?? "");
+    setModel(p?.model ?? "");
+    setApiKey("");
+    setRemoveKey(false);
+  }, [p?.baseUrl, p?.model, p?.validatedAt]);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    // Empty key field keeps the saved key; "remove key" clears it.
+    const key = removeKey ? null : apiKey ? apiKey : undefined;
+    if (await action.run(() => api(`/bots/${view.bot.id}/ai-provider`, { method: "PUT", json: { baseUrl, model: model || null, ...(key !== undefined ? { apiKey: key } : {}) } }))) {
+      setNotice("Endpoint answered; this bot now uses it.");
+      await current.reload();
+    }
+  };
+  const reset = async () => {
+    setNotice(null);
+    if (await action.run(() => api(`/bots/${view.bot.id}/ai-provider`, { method: "DELETE" }))) {
+      setNotice("Removed; this bot uses the shared configuration again.");
+      await current.reload();
+    }
+  };
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div className="card bg-base-100 shadow">
+        <div className="card-body gap-2">
+          <h3 className="font-semibold">Currently used</h3>
+          {current.data && !p && <p data-testid="ai-provider-status">Shared configuration of this deployment (<code>CHATBOT_AI_CONFIG</code>).</p>}
+          {p && (
+            <p data-testid="ai-provider-status">
+              Custom endpoint <code>{p.baseUrl}</code>{p.model && <> · model <code>{p.model}</code></>} · API key {p.hasApiKey ? "••••••••" : "none"} · checked {new Date(p.validatedAt).toLocaleString()}
+            </p>
+          )}
+          <p className="text-sm text-base-content/60">
+            A custom endpoint always wins for this bot. If it stops working, the bot reports the failure instead of quietly switching to the shared one.
+          </p>
+        </div>
+      </div>
+      <form onSubmit={save} className="card bg-base-100 shadow">
+        <div className="card-body gap-3">
+          <h3 className="font-semibold">{p ? "Change or rotate" : "Use this bot's own endpoint"}</h3>
+          <label className="form-control">
+            <span className="label-text mb-1">Base URL (OpenAI-compatible)</span>
+            <input className="input input-bordered w-full font-mono text-sm" placeholder="https://api.example.com/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required />
+          </label>
+          <label className="form-control max-w-md">
+            <span className="label-text mb-1">Model (if the endpoint needs one)</span>
+            <input className="input input-bordered font-mono text-sm" value={model} onChange={(e) => setModel(e.target.value)} />
+          </label>
+          <label className="form-control max-w-md">
+            <span className="label-text mb-1">API key (if the endpoint needs one)</span>
+            <input type="password" className="input input-bordered font-mono text-sm" autoComplete="off" value={apiKey} disabled={removeKey}
+              placeholder={p?.hasApiKey ? "saved; leave empty to keep it" : ""} onChange={(e) => setApiKey(e.target.value)} />
+          </label>
+          {p?.hasApiKey && (
+            <label className="label cursor-pointer justify-start gap-2">
+              <input type="checkbox" className="checkbox checkbox-sm" checked={removeKey} onChange={(e) => setRemoveKey(e.target.checked)} />
+              <span className="text-sm">Remove the saved key</span>
+            </label>
+          )}
+          <div className="flex gap-2">
+            <button className="btn btn-primary btn-sm" disabled={action.busy}>{action.busy ? "Testing…" : "Test and save"}</button>
+            {p && <button type="button" className="btn btn-ghost btn-sm" disabled={action.busy} onClick={reset}>Use shared configuration</button>}
+          </div>
+          {notice && <div className="alert alert-success text-sm">{notice}</div>}
+          <ErrorAlert error={action.error ?? current.error} />
+        </div>
+      </form>
+    </div>
+  );
+}
+
+type Platform = "whatsapp" | "discord";
+interface Editing {
+  id: string;
+  platform: Platform;
+  mode: "rotate" | "replace";
+  identity: string;
+}
+
+/** Add a platform identity, or rotate / replace an existing one. The platform checks it first. */
+function ConnectionForm({ botId, editing, onDone, onCancel }: { botId: string; editing: Editing | null; onDone: () => Promise<void>; onCancel: () => void }) {
+  const [platform, setPlatform] = useState<Platform>(editing?.platform ?? "whatsapp");
+  const [phoneNumberId, setPhoneNumberId] = useState(editing?.mode === "rotate" ? editing.identity : "");
+  const [accessToken, setAccessToken] = useState("");
+  const [appSecret, setAppSecret] = useState("");
+  const [botToken, setBotToken] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const action = useAction();
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    const json = platform === "whatsapp" ? { platform, phoneNumberId, accessToken, ...(appSecret ? { appSecret } : {}) } : { platform, botToken };
+    const path = !editing ? `/bots/${botId}/connections` : editing.mode === "rotate" ? `/bots/${botId}/connections/${editing.id}/credentials` : `/bots/${botId}/connections/${editing.id}/replace`;
+    const ok = await action.run(() => api(path, { method: editing?.mode === "rotate" ? "PUT" : "POST", json }));
+    if (ok) {
+      setAccessToken("");
+      setAppSecret("");
+      setBotToken("");
+      setNotice(!editing ? "Verified and connected." : editing.mode === "rotate" ? "Verified; new credentials are in use." : "Verified; the new identity replaced the old one. Link its channels again.");
+      await onDone();
+    }
+  };
+  const title = !editing ? "Connect a platform identity" : editing.mode === "rotate" ? `Rotate credentials of ${editing.identity}` : `Replace ${editing.identity} with another identity`;
+  return (
+    <form onSubmit={submit} className="card bg-base-100 shadow">
+      <div className="card-body gap-3">
+        <h3 className="font-semibold">{title}</h3>
+        {!editing && (
+          <div role="tablist" className="tabs tabs-box w-fit">
+            {(["whatsapp", "discord"] as const).map((p) => (
+              <button type="button" key={p} role="tab" className={`tab ${platform === p ? "tab-active" : ""}`} onClick={() => setPlatform(p)}>{p === "whatsapp" ? "WhatsApp" : "Discord"}</button>
+            ))}
+          </div>
+        )}
+        {platform === "whatsapp" ? (
+          <>
+            <label className="form-control flex flex-col max-w-md">
+              <span className="label-text mb-1">Phone number id (Meta → WhatsApp → API Setup)</span>
+              <input className="input input-bordered font-mono text-sm" value={phoneNumberId} disabled={editing?.mode === "rotate"} onChange={(e) => setPhoneNumberId(e.target.value)} required />
+            </label>
+            <label className="form-control flex flex-col max-w-md">
+              <span className="label-text mb-1">Permanent access token</span>
+              <input type="password" autoComplete="off" className="input input-bordered font-mono text-sm" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} required />
+            </label>
+            <label className="form-control flex flex-col max-w-md">
+              <span className="label-text mb-1">App secret{editing?.mode === "rotate" ? " (leave empty to keep it)" : ""}</span>
+              <input type="password" autoComplete="off" className="input input-bordered font-mono text-sm" value={appSecret} onChange={(e) => setAppSecret(e.target.value)} required={editing?.mode !== "rotate"} />
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="form-control flex flex-col max-w-md">
+              <span className="label-text mb-1">Bot token (Discord Developer Portal → Bot)</span>
+              <input type="password" autoComplete="off" className="input input-bordered font-mono text-sm" value={botToken} onChange={(e) => setBotToken(e.target.value)} required />
+            </label>
+            <p className="text-xs text-base-content/60">Discord bots added here are verified and stored; this deployment still listens with its own Discord bot only (more Discord bots per deployment: next step).</p>
+          </>
+        )}
+        <div className="flex gap-2">
+          <button className="btn btn-primary btn-sm" disabled={action.busy}>{action.busy ? "Checking…" : editing ? (editing.mode === "rotate" ? "Verify and rotate" : "Verify and replace") : "Verify and connect"}</button>
+          {editing && <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>Cancel</button>}
+        </div>
+        {notice && <div className="alert alert-success text-sm">{notice}</div>}
+        <ErrorAlert error={action.error} />
+      </div>
+    </form>
   );
 }

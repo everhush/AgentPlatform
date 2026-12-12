@@ -49,7 +49,7 @@ export async function handleIncoming(deps: IncomingDeps, thread: Thread, message
   // 1. Tenant/bot from the connection behind this adapter. Web chat names its bot in the
   //    conversation id and is checked against the signed-in user's tenant membership.
   const adapterName = thread.adapter.name;
-  const base = adapterName === "web" ? await webScope(thread.id, message.author.userId) : await scopeForAdapter(adapterName);
+  const base = adapterName === "web" ? await webScope(thread.id, message.author.userId) : await scopeForAdapter(adapterName, thread.id);
   if (!base) {
     // Web chat users get told; on other platforms an unconnected adapter stays silent.
     if (adapterName === "web") await thread.post("You don't have access to this bot.");

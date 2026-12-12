@@ -112,7 +112,11 @@ export async function editBot(tenantId: string, botId: string, edit: BotEdit): P
 
 export async function listConnections(tenantId: string, botId: string) {
   return db()
-    .select({ id: connections.id, platform: connections.platform, externalIdentity: connections.externalIdentity, status: connections.status, createdAt: connections.createdAt })
+    .select({
+      id: connections.id, platform: connections.platform, externalIdentity: connections.externalIdentity, status: connections.status, createdAt: connections.createdAt,
+      displayName: connections.displayName, verifiedAt: connections.verifiedAt, credentialRef: connections.credentialRef,
+      webhookVerifyToken: connections.webhookVerifyToken, replacedById: connections.replacedById,
+    })
     .from(connections)
     .where(and(eq(connections.tenantId, tenantId), eq(connections.botId, botId)))
     .orderBy(asc(connections.platform));
@@ -122,7 +126,8 @@ export async function setConnectionStatus(tenantId: string, botId: string, conne
   const rows = await db()
     .update(connections)
     .set({ status })
-    .where(and(eq(connections.id, connectionId), eq(connections.tenantId, tenantId), eq(connections.botId, botId)))
+    // A replaced identity stays replaced: reactivating it could silently take over its old conversations.
+    .where(and(eq(connections.id, connectionId), eq(connections.tenantId, tenantId), eq(connections.botId, botId), sql`${connections.status} <> 'replaced'`))
     .returning({ id: connections.id });
   return rows.length > 0;
 }
@@ -141,12 +146,17 @@ export async function listDestinations(tenantId: string, botId: string) {
  * "whatsapp:<number id>:<staff number>"); it must belong to one of this bot's connections.
  */
 export async function addDestination(tenantId: string, botId: string, input: { externalId: string; role: "provider" | "member"; label?: string | null }) {
-  const adapter = input.externalId.split(":")[0];
+  const [adapter, first] = input.externalId.split(":");
+  // WhatsApp channel ids name the business number; it must be one of this bot's active numbers.
+  const number = adapter === "whatsapp" ? first : null;
   const [conn] = await db()
     .select({ id: connections.id })
     .from(connections)
-    .where(and(eq(connections.tenantId, tenantId), eq(connections.botId, botId), eq(connections.adapterName, adapter), eq(connections.status, "active")));
-  if (!conn) return { ok: false as const, error: `This bot has no active ${adapter} connection.` };
+    .where(and(
+      eq(connections.tenantId, tenantId), eq(connections.botId, botId), eq(connections.adapterName, adapter), eq(connections.status, "active"),
+      ...(number ? [eq(connections.externalIdentity, number)] : []),
+    ));
+  if (!conn) return { ok: false as const, error: number ? `WhatsApp number ${number} is not an active connection of this bot.` : `This bot has no active ${adapter} connection.` };
   await db()
     .insert(destinations)
     .values({ tenantId, botId, connectionId: conn.id, externalId: input.externalId, role: input.role, label: input.label || null })
