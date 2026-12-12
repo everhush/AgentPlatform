@@ -27,6 +27,9 @@ jobs:
       BOOTSTRAP_TENANT_NAME: Demo tenant
       BOOTSTRAP_TENANT_OWNER_EMAILS: owner@example.test
       AUTH_DEV_PASSWORD_LOGIN: "true"
+      # Platform stand-ins in tests/browser/mock-llm.mjs for the connection checks (#3)
+      WHATSAPP_API_URL: http://localhost:4010/wa
+      DISCORD_API_URL: http://localhost:4010/discord/api
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,6 +56,10 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install playwright==1.48.0 && python -m playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: python3 tests/browser/ai_provider.py # per-bot AI provider (#17), incl. a chat turn through the bot's own endpoint
+      - run: npm run test:ai-provider
+      - run: python3 tests/browser/connections.py # provider-owned identities (#3)
+      - run: npm run test:connections
       - run: npm run test:isolation # after the browser checks, which create the web connection
       - if: always()
         uses: actions/upload-artifact@v4
@@ -60,4 +67,6 @@ jobs:
           name: browser-evidence
           path: |
             docs/browser-evidence
+            docs/evidence/issue-17
+            docs/evidence/issue-3
             *.log

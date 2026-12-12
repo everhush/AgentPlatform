@@ -7,6 +7,8 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { hasRole, roleIn, type Role } from "../../agent/lib/auth.js";
 import * as d from "../../agent/lib/dashboard.js";
+import * as ai from "../../agent/lib/ai-provider.js";
+import * as conn from "../../agent/lib/connection-credentials.js";
 import * as vault from "../../agent/lib/vault.js";
 import type { Env } from "./index.js";
 
@@ -97,7 +99,8 @@ api.get("/bots/:botId", async (c) => {
     bot,
     tenant: { id: tenant?.id, name: tenant?.name, grants: tenant?.grants ?? {} },
     role: roleIn(c.get("viewer"), access.tenantId),
-    connections: conns,
+    // The WhatsApp webhook verify token is for admins setting up Meta; members don't get it.
+    connections: hasRole(c.get("viewer"), access.tenantId, "admin") ? conns : conns.map((x) => ({ ...x, webhookVerifyToken: null })),
     destinations: dests,
     sharedContext: context,
     requests,
@@ -150,6 +153,51 @@ api.post("/bots/:botId/connections/:connectionId/status", async (c) => {
   return ok ? c.json({ ok }) : c.json({ error: "Not found" }, 404);
 });
 
+// ---------- Platform identities (admins; credentials are write-only) ----------
+
+const connectionInput = z.discriminatedUnion("platform", [
+  z.object({ platform: z.literal("whatsapp"), phoneNumberId: z.string().trim().min(5).max(30), accessToken: z.string().trim().min(10).max(2000), appSecret: z.string().trim().max(200).optional() }),
+  z.object({ platform: z.literal("discord"), botToken: z.string().trim().min(20).max(200) }),
+]);
+
+/** Adds a provider-owned identity after the platform confirms the credentials. */
+api.post("/bots/:botId/connections", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const input = await body(c, connectionInput);
+  if (input instanceof Response) return input;
+  const result = await conn.addConnection(access.tenantId, access.botId, input);
+  return result.ok ? c.json(result, 201) : c.json({ error: result.error }, 400);
+});
+
+/** New credentials for the same identity (rotation). */
+api.put("/bots/:botId/connections/:connectionId/credentials", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const input = await body(c, connectionInput);
+  if (input instanceof Response) return input;
+  const result = await conn.rotateConnection(access.tenantId, access.botId, c.req.param("connectionId"), input);
+  return result.ok ? c.json(result) : c.json({ error: result.error }, result.error === "Not found" ? 404 : 400);
+});
+
+/** A different identity replaces this one; history stays, channels must be linked again. */
+api.post("/bots/:botId/connections/:connectionId/replace", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const input = await body(c, connectionInput);
+  if (input instanceof Response) return input;
+  const result = await conn.replaceConnection(access.tenantId, access.botId, c.req.param("connectionId"), input);
+  return result.ok ? c.json(result, 201) : c.json({ error: result.error }, result.error === "Not found" ? 404 : 400);
+});
+
+/** Revokes the connection and deletes its stored credentials (history stays). */
+api.delete("/bots/:botId/connections/:connectionId/credentials", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const ok = await conn.removeCredentials(access.tenantId, access.botId, c.req.param("connectionId"));
+  return ok ? c.json({ ok }) : c.json({ error: "Not found" }, 404);
+});
+
 api.post("/bots/:botId/context", async (c) => {
   const access = await botAccess(c, "admin");
   if (!access) return forbidden(c);
@@ -190,6 +238,37 @@ api.delete("/bots/:botId/secrets/:secretId", async (c) => {
   if (!access) return forbidden(c);
   const ok = await vault.removeSecret(access.tenantId, access.botId, c.req.param("secretId"));
   return ok ? c.json({ ok }) : c.json({ error: "Not found" }, 404);
+});
+
+// ---------- Per-bot AI provider (admins; the API key is write-only) ----------
+
+/** The bot's override, or null when it uses the deployment's shared AI configuration. */
+api.get("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  return c.json({ provider: await ai.getAiProvider(access.tenantId, access.botId) });
+});
+
+/** Validates the endpoint with a real request, then saves it. apiKey: omit to keep, null to remove. */
+api.put("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const input = await body(c, z.object({
+    baseUrl: z.string().trim().min(8).max(500),
+    model: z.string().trim().max(200).nullable().optional(),
+    apiKey: z.string().max(4000).nullable().optional(),
+  }));
+  if (input instanceof Response) return input;
+  const result = await ai.saveAiProvider(access.tenantId, access.botId, input);
+  return result.ok ? c.json({ provider: result.provider }) : c.json({ error: result.error }, 400);
+});
+
+/** Removes the override: the bot goes back to the shared configuration. */
+api.delete("/bots/:botId/ai-provider", async (c) => {
+  const access = await botAccess(c, "admin");
+  if (!access) return forbidden(c);
+  const ok = await ai.removeAiProvider(access.tenantId, access.botId);
+  return ok ? c.json({ ok }) : c.json({ error: "This bot already uses the shared configuration" }, 404);
 });
 
 // ---------- Chat view history (your own conversations only) ----------

@@ -13,7 +13,7 @@ People ask in DMs, channels or threads. The bot answers from what the provider's
 | Showcase video | _link to be added_ |
 | Live demo | _URL to be added_ |
 | Tested live | **Discord**: DMs, group channel and provider channel, full loop including the team's answer reaching the asker. **WhatsApp** (Meta test number, published app): inbound messages, handoff to Discord `#maintainers`, team answer matched and the reply generated and sent to Meta; outbound delivery to the phone is blocked by Meta (see below). Real model (Gemini via its OpenAI-compatible API); local K3s cluster deployed by Argo CD, webhook exposed through a temporary tunnel. |
-| Tests | `npm run test:isolation` (conversation, shared-context, cross-tenant and per-user web chat isolation, against PostgreSQL); `npm run test:browser` (16 browser checks with screenshots in [`docs/browser-evidence/`](docs/browser-evidence)); both run in GitHub Actions (`.github/workflows/ci.yml`) |
+| Tests | `npm run test:isolation` (conversation, shared-context, cross-tenant and per-user web chat isolation, against PostgreSQL); `npm run test:browser` (16 browser checks with screenshots in [`docs/browser-evidence/`](docs/browser-evidence)); `npm run test:ai-provider` and `tests/browser/ai_provider.py` (per-bot AI provider, screenshots in [`docs/evidence/issue-17/`](docs/evidence/issue-17)); `npm run test:connections` and `tests/browser/connections.py` (provider identities, screenshots in [`docs/evidence/issue-3/`](docs/evidence/issue-3)); all run in GitHub Actions (`.github/workflows/ci.yml`) |
 
 **Implemented**
 - Discord and WhatsApp Business adapters through EVE's `chatSdkChannel`; a platform-neutral gateway (tenant/bot scope from the connection, canonical persistence, inbound dedup, mention setting).
@@ -24,6 +24,8 @@ People ask in DMs, channels or threads. The bot answers from what the provider's
 - Web app (one app, role-scoped): Google sign-in (Better Auth); tenant self-registration; tenant dashboard with bots, members and roles (owner / admin / member); bot settings and instructions with grant-gated toggles; connections (revoke/reactivate) and linked channels with provider destinations; shared context; handed-off requests; an encrypted, write-only bot secret vault (`KEY=VALUE`, all conversations or selected destinations).
 - Built-in **Chat view** per bot through `@chat-adapter/web` on the same `chatSdkChannel`: streamed replies, saved history per user, refresh for answers that arrive later, read-aloud with the browser's own voice, phone and desktop layouts.
 - Platform administration: tenants and capability grants (revoking a grant switches the feature off on every bot), and a **Users** page with search, tenant and role filters, pagination, counts and **Copy visible emails**.
+- Provider-owned platform identities (Channels tab): a provider connects its own WhatsApp Business number or Discord bot. Credentials are checked with Meta's or Discord's API first, stored encrypted and never shown again; they can be rotated (same identity), replaced (a new identity, history kept, old conversations not moved), revoked and reactivated. One adapter serves every WhatsApp number with that number's own token, app secret and webhook link, so changes apply without a restart.
+- Per-bot AI provider: a bot can use its own OpenAI-compatible endpoint, model and encrypted API key, tested before it is saved; it replaces the shared `CHATBOT_AI_CONFIG` for that bot, never falls back silently, and removing it restores the shared one.
 
 **WhatsApp status (verified 6 Dec 2026)**
 - Working live: webhook verification, signed inbound messages (read receipts shown on the phone), the cross-platform handoff (a WhatsApp question appears in Discord `#maintainers` with `Ref: #CF643E`), the team's answer matched to the request, and the reply generated for the WhatsApp conversation.
@@ -33,7 +35,7 @@ People ask in DMs, channels or threads. The bot answers from what the provider's
 **Not yet implemented** (honest status)
 - WhatsApp outbound delivery on a verified business account (see above); a stable public HTTPS deployment (VPS) instead of the temporary tunnel.
 - The trusted API executor that will use vault secrets, scheduler/tasks/outbox, attachments retention, and speech-to-text (voice input needs a server transcription provider; replies can already be read aloud).
-- Per-tenant platform credentials: Discord and WhatsApp identities still come from the deployment's adapter credentials (one of each per deployment), so the dashboard links channels and revokes connections but does not add new Discord apps or WhatsApp numbers yet.
+- Several Discord bots per deployment: Discord bots added in the dashboard are verified and stored, but the deployment still listens with its own Discord bot only (Discord delivers messages over one live connection per bot token). WhatsApp numbers added in the dashboard work fully.
 - Buildah image builds (the cluster image is built with the Dockerfile).
 
 **AI usage:** built with help from Claude (Anthropic) for code generation and review. I directed the design against the specification, reviewed the code and tested it locally and on Discord.
@@ -66,6 +68,9 @@ Browser  ──/eve/v1/web (later)───────────────�
 | `agent/lib/auth.ts` | Better Auth (Google sign-in), roles (`owner`/`admin`/`member`, platform admins), and web chat's `getUser`. |
 | `agent/lib/dashboard.ts` | Data for the dashboards: tenants, members, bots, channels, shared context, web chat history, admin grants and the Users directory. |
 | `agent/lib/vault.ts` | The bot secret vault (AES-256-GCM, key from `VAULT_KEY`); values are write-only. |
+| `agent/lib/connection-credentials.ts` | Provider-owned identities: verify credentials with the platform, store them encrypted, rotate / replace / revoke without touching the bot's history. |
+| `agent/lib/whatsapp-numbers.ts` | Lets the one WhatsApp adapter serve every connected number with that number's own credentials (per call), webhook link and verify token. |
+| `agent/lib/ai-provider.ts` | Per-bot AI provider: validate a bot's own endpoint/model/key with a real request before saving, keep the key encrypted, and hand the agent's model client that config (no fallback if it fails). |
 | `web/server/` | The web server: sign-in and the dashboard API, every route checked against the viewer's role. |
 | `web/src/` | The React + DaisyUI app: home, tenant, bot (Chat, Settings, Channels, Context, Secrets, Requests) and admin pages. |
 | `agent/lib/gateway.ts` | The gatekeeper before the AI (steps 1–4 above). |
@@ -85,6 +90,8 @@ Browser  ──/eve/v1/web (later)───────────────�
 | `Dockerfile`, `deploy/` | Kubernetes deployment (see below). |
 | `drizzle/` | Generated SQL migrations. |
 | `tests/isolation.mts` | Checks that private answers and history never leak between conversations, tenants or web chat users. |
+| `tests/connections.mts` | Provider identities: verification, encryption, one identity per bot, per-number credentials (also concurrently), webhook signature/number checks, rotate, replace, revoke, other tenants. |
+| `tests/ai-provider.mts` | Per-bot AI provider: invalid settings refused, key encrypted and never returned, model calls really go to the bot's endpoint, rotation, other tenants, failure without fallback, removal. |
 | `tests/browser/` | Browser checks of the dashboards and Chat view (seeded test accounts, a mock model); writes `docs/browser-evidence/`. |
 | `.github/workflows/ci.yml` | CI: typecheck, builds, setup, browser checks, isolation tests. |
 
@@ -100,6 +107,8 @@ Browser  ──/eve/v1/web (later)───────────────�
 | `messages` | Every message in and out, with a full-text index. |
 | `bot_context` | Context the bot keeps: `shared` (bot-level, only providers can add it) or `conversation` (one conversation only). No per-person memory. |
 | `interactions` | Questions handed to the team: where they came from, where they were posted, status, answer. |
+| `bot_secrets` | The bot's encrypted vault entries and where each may be used. |
+| `bot_ai_providers` | A bot's own AI endpoint, model and encrypted key; when present it replaces `CHATBOT_AI_CONFIG` for that bot. |
 
 ### Tools the AI can call
 | Tool | Who | Purpose |
@@ -118,6 +127,8 @@ Browser  ──/eve/v1/web (later)───────────────�
 **Deployment-wide** (environment variables, see `.env.example`): `CHATBOT_CONTEXT`, `CHATBOT_AI_CONFIG`, `CHATBOT_MODEL_CONTEXT_WINDOW`, scheduler limits, database, Discord and WhatsApp credentials.
 
 **Per bot** (database; managed in the dashboard's Settings tab, or with the command below): mention required (default on), attachments, voice input, internet access, instructions, timezone. A feature works only if the tenant's grant **and** the bot's toggle are both on.
+
+**Per-bot AI provider** (dashboard → bot → **AI provider**, owners and admins): an OpenAI-compatible base URL, optional model and optional API key. **Test and save** sends a real request first and saves only if it works; the key is encrypted and never shown again (leave the field empty to keep it; a new host needs the key again). While set, it replaces `CHATBOT_AI_CONFIG` for that bot only; if it stops working the bot's turns fail visibly instead of falling back. **Use shared configuration** removes it.
 
 ```bash
 npm run bot:settings                                         # show
@@ -170,6 +181,8 @@ For quick debugging you can run the server on your machine against the cluster's
 4. Make a private `#maintainers` channel and add the bot. Right-click the server icon → **Copy Server ID**, and the channel → **Copy Channel ID**, then set `BOOTSTRAP_PROVIDER_DESTINATIONS=discord:<server id>:<channel id>`.
 
 ### WhatsApp Business setup
+**From the dashboard (each provider, their own number):** bot → **Channels** → **Connect a platform identity** → WhatsApp: enter the phone number id, a permanent access token and the app secret. After Meta confirms the number, the row shows the **webhook link and verify token** to paste into Meta's webhook settings (steps 4–4c below still apply to the Meta app). The deployment-wide `WHATSAPP_*` variables below remain as the default number.
+
 1. [developers.facebook.com/apps](https://developers.facebook.com/apps) → **Create App** (Business) → add **WhatsApp**.
 2. **WhatsApp → API Setup**: copy the **Phone Number ID** and **Access Token**; add your own number as a test recipient.
 3. **App Settings → Basic**: copy the **App Secret**. Choose any random **Verify Token**.
@@ -195,7 +208,7 @@ For quick debugging you can run the server on your machine against the cluster's
 
 ## Roadmap
 1. VPS deployment: K3s on a server with the same manifests, an image registry, and database backups.
-2. Trusted API executor using the vault; per-tenant platform credentials; speech-to-text.
+2. Trusted API executor using the vault; several Discord bots per deployment; speech-to-text.
 3. WhatsApp outbound on a verified business account.
 4. Scheduler, tasks and outbox; owner-initiated messages.
 

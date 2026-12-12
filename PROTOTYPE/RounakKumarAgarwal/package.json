@@ -12,6 +12,8 @@
     "db:generate": "drizzle-kit generate",
     "setup": "tsx --env-file-if-exists=.env scripts/bootstrap.ts && node --env-file-if-exists=.env node_modules/@workflow/world-postgres/bin/setup.js",
     "test:isolation": "tsx --env-file-if-exists=.env tests/isolation.mts",
+    "test:ai-provider": "tsx --env-file-if-exists=.env tests/ai-provider.mts",
+    "test:connections": "tsx --env-file-if-exists=.env tests/connections.mts",
     "bot:settings": "tsx --env-file-if-exists=.env scripts/bot-settings.ts",
     "k8s:up": "bash scripts/k8s-up.sh",
     "k8s:down": "bash scripts/k8s-down.sh",
@@ -19,6 +21,8 @@
     "web:build": "vite build --config web/vite.config.ts",
     "web:start": "tsx --env-file-if-exists=.env web/server/index.ts",
     "test:browser": "bash tests/browser/seed.sh && python3 tests/browser/dashboard.py",
+    "test:browser:ai-provider": "bash tests/browser/seed.sh && python3 tests/browser/ai_provider.py",
+    "test:browser:connections": "bash tests/browser/seed.sh && python3 tests/browser/connections.py",
     "mock-llm": "node tests/browser/mock-llm.mjs"
   },
   "keywords": [],

@@ -57,5 +57,6 @@ await db().delete(schema.bots).where(eq(schema.bots.id, otherBot.id));
 await db().delete(schema.tenants).where(eq(schema.tenants.id, other.id));
 
 for (const [name, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"}  ${name}`);
+if (checks.some(([, ok]) => !ok)) process.exitCode = 1; // CI must fail on any FAIL
 await getPool().end();
 if (checks.some(([, ok]) => !ok)) process.exit(1);
