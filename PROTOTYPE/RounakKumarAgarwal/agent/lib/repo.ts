@@ -1,6 +1,6 @@
 // All database reads and writes. Every function takes the trusted scope and
 // filters by tenant and bot, so no caller can reach another tenant's data.
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, isNull } from "drizzle-orm";
 import { db, schema } from "./db/client.js";
 import { bootstrapSpec } from "./config.js";
 import type { TenantGrants } from "./db/schema.js";
@@ -61,7 +61,9 @@ export async function bootstrap(): Promise<{ tenantId: string; botId: string; co
       const [conn] = await tx
         .insert(connections)
         .values({ tenantId: tenant.id, botId: bot.id, platform: c.adapterName, adapterName: c.adapterName, externalIdentity: c.externalIdentity, credentialRef: c.credentialRef })
-        .onConflictDoUpdate({ target: [connections.platform, connections.externalIdentity], set: { status: "active" } })
+        // Keep an existing row as it is: a provider may have revoked, rotated or replaced it in the
+        // dashboard, and re-running setup must not quietly undo that.
+        .onConflictDoUpdate({ target: [connections.platform, connections.externalIdentity], set: { platform: c.adapterName } })
         .returning();
       scopes.push({ tenantId: tenant.id, botId: bot.id, connectionId: conn.id });
       // A destination belongs to the connection of the adapter named in its channel id.
@@ -115,12 +117,22 @@ export async function updateTenantGrants(tenantId: string, changes: TenantGrants
 // ---------- Connections and channels ----------
 
 /** Which tenant/bot the connection behind an adapter belongs to (only active ones). */
-export async function scopeForAdapter(adapterName: string): Promise<BotScope | null> {
+export async function scopeForAdapter(adapterName: string, threadId?: string): Promise<BotScope | null> {
+  if (adapterName === "web") return null;
+  // A WhatsApp thread names its business number ("whatsapp:<phone number id>:<user>"), and each
+  // number is its own connection: the conversation belongs to that number's bot only.
+  const number = adapterName === "whatsapp" && threadId?.startsWith("whatsapp:") ? threadId.split(":")[1] : null;
   const [row] = await db()
     .select({ tenantId: connections.tenantId, botId: connections.botId, connectionId: connections.id })
     .from(connections)
-    .where(and(eq(connections.adapterName, adapterName), eq(connections.status, "active")));
-  return adapterName === "web" ? null : (row ?? null);
+    .innerJoin(bots, eq(bots.id, connections.botId))
+    .where(and(
+      eq(connections.adapterName, adapterName),
+      eq(connections.status, "active"),
+      isNull(bots.archivedAt), // an archived bot answers nothing
+      ...(number ? [eq(connections.externalIdentity, number)] : []),
+    ));
+  return row ?? null;
 }
 
 export async function connectionById(scope: Owner, connectionId: string) {
@@ -138,7 +150,7 @@ export async function connectionById(scope: Owner, connectionId: string) {
  */
 export async function webChatScope(botId: string, authUserId: string, isPlatformAdmin: (email: string) => boolean): Promise<BotScope | null> {
   if (!/^[0-9a-f-]{36}$/.test(botId)) return null;
-  const [bot] = await db().select({ id: bots.id, tenantId: bots.tenantId }).from(bots).where(eq(bots.id, botId));
+  const [bot] = await db().select({ id: bots.id, tenantId: bots.tenantId }).from(bots).where(and(eq(bots.id, botId), isNull(bots.archivedAt)));
   const [user] = await db().select({ email: schema.authUsers.email }).from(schema.authUsers).where(eq(schema.authUsers.id, authUserId));
   if (!bot || !user) return null;
   const email = user.email.toLowerCase();

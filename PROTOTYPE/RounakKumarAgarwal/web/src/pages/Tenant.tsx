@@ -16,9 +16,9 @@ export function Tenant({ tenantId }: { tenantId: string }) {
       <PageHeader title={t.name} subtitle={`You are ${t.role} of this tenant.`} />
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Bots</h2>
-        {t.bots.length === 0 && <p className="text-base-content/70">No bots yet.</p>}
+        {t.bots.filter((b) => !b.archivedAt).length === 0 && <p className="text-base-content/70">No bots yet.</p>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {t.bots.map((b) => (
+          {t.bots.filter((b) => !b.archivedAt).map((b) => (
             <Link key={b.id} to={`/b/${b.id}`} className="card bg-base-100 shadow hover:shadow-md transition">
               <div className="card-body">
                 <h3 className="card-title">{b.name}</h3>
@@ -28,6 +28,16 @@ export function Tenant({ tenantId }: { tenantId: string }) {
           ))}
         </div>
         {canEdit(t.role) && <CreateBot tenantId={tenantId} />}
+        {t.bots.some((b) => b.archivedAt) && (
+          <details className="text-sm" data-testid="archived-bots">
+            <summary className="cursor-pointer text-base-content/70">Archived bots ({t.bots.filter((b) => b.archivedAt).length})</summary>
+            <ul className="mt-2 space-y-1">
+              {t.bots.filter((b) => b.archivedAt).map((b) => (
+                <li key={b.id}><Link to={`/b/${b.id}`} className="link">{b.name}</Link> <span className="text-base-content/60">archived {new Date(b.archivedAt!).toLocaleDateString()}</span></li>
+              ))}
+            </ul>
+          </details>
+        )}
       </section>
       <Members tenantId={tenantId} role={t.role} members={members.data ?? []} reload={members.reload} error={members.error} />
     </div>

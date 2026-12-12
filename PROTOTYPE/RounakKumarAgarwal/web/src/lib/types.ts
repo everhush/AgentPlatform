@@ -13,6 +13,7 @@ export interface Bot {
   attachmentsEnabled: boolean;
   voiceInputEnabled: boolean;
   internetAccess: boolean;
+  archivedAt: string | null;
 }
 
 export interface TenantView {
@@ -34,7 +35,17 @@ export interface BotView {
   bot: Bot;
   tenant: { id: string; name: string; grants: Grants };
   role: Role;
-  connections: { id: string; platform: string; externalIdentity: string; status: string }[];
+  connections: {
+    id: string;
+    platform: string;
+    externalIdentity: string;
+    status: string;
+    displayName: string | null;
+    verifiedAt: string | null;
+    credentialRef: string;
+    webhookVerifyToken: string | null;
+    replacedById: string | null;
+  }[];
   destinations: { id: string; externalId: string; role: string; label: string | null; platform: string }[];
   sharedContext: { id: string; content: string; validUntil: string | null; createdAt: string }[];
   requests: { id: string; summary: string; status: string; response: string | null; createdAt: string }[];

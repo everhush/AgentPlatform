@@ -12,6 +12,17 @@ const slugify = (s: string) =>
 // ---------- Tenants and members ----------
 
 /** Self-registration: a signed-in person creates a tenant and becomes its owner. */
+/** Self-registration: refused when the person already belongs to a tenant with the same name (case-insensitive). */
+export async function registerTenant(name: string, ownerEmail: string) {
+  const [same] = await db()
+    .select({ id: tenants.id })
+    .from(tenants)
+    .innerJoin(tenantMembers, eq(tenantMembers.tenantId, tenants.id))
+    .where(and(sql`lower(${tenants.name}) = ${name.trim().toLowerCase()}`, sql`lower(${tenantMembers.email}) = ${ownerEmail.toLowerCase()}`));
+  if (same) return { ok: false as const, error: `You already belong to a tenant named "${name.trim()}".` };
+  return { ok: true as const, tenant: await createTenant(name.trim(), ownerEmail) };
+}
+
 export async function createTenant(name: string, ownerEmail: string) {
   return db().transaction(async (tx) => {
     const base = slugify(name);
@@ -54,8 +65,19 @@ export async function removeMember(tenantId: string, memberId: string): Promise<
 
 // ---------- Bots ----------
 
+/** Active bots first; archived ones are listed separately so they can be restored. */
 export async function listBots(tenantId: string) {
   return db().select().from(bots).where(eq(bots.tenantId, tenantId)).orderBy(asc(bots.name));
+}
+
+/** Archive: the bot stops answering everywhere and leaves the bot list. Restore undoes it. */
+export async function setBotArchived(tenantId: string, botId: string, archived: boolean) {
+  const rows = await db()
+    .update(bots)
+    .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(bots.id, botId), eq(bots.tenantId, tenantId)))
+    .returning({ id: bots.id });
+  return rows.length > 0;
 }
 
 export async function botInTenant(tenantId: string, botId: string) {
@@ -68,6 +90,13 @@ export async function botTenant(botId: string): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/.test(botId)) return null;
   const [b] = await db().select({ tenantId: bots.tenantId }).from(bots).where(eq(bots.id, botId));
   return b?.tenantId ?? null;
+}
+
+/** Dashboard bot creation: two bots of one tenant can't share a name (case-insensitive). */
+export async function addBot(tenantId: string, input: { name: string; systemInstructions?: string | null; timezone?: string }) {
+  const [same] = await db().select({ id: bots.id }).from(bots).where(and(eq(bots.tenantId, tenantId), sql`lower(${bots.name}) = ${input.name.trim().toLowerCase()}`));
+  if (same) return { ok: false as const, error: `This tenant already has a bot named "${input.name.trim()}".` };
+  return { ok: true as const, bot: await createBot(tenantId, { ...input, name: input.name.trim() }) };
 }
 
 export async function createBot(tenantId: string, input: { name: string; systemInstructions?: string | null; timezone?: string }) {
@@ -112,7 +141,11 @@ export async function editBot(tenantId: string, botId: string, edit: BotEdit): P
 
 export async function listConnections(tenantId: string, botId: string) {
   return db()
-    .select({ id: connections.id, platform: connections.platform, externalIdentity: connections.externalIdentity, status: connections.status, createdAt: connections.createdAt })
+    .select({
+      id: connections.id, platform: connections.platform, externalIdentity: connections.externalIdentity, status: connections.status, createdAt: connections.createdAt,
+      displayName: connections.displayName, verifiedAt: connections.verifiedAt, credentialRef: connections.credentialRef,
+      webhookVerifyToken: connections.webhookVerifyToken, replacedById: connections.replacedById,
+    })
     .from(connections)
     .where(and(eq(connections.tenantId, tenantId), eq(connections.botId, botId)))
     .orderBy(asc(connections.platform));
@@ -122,7 +155,8 @@ export async function setConnectionStatus(tenantId: string, botId: string, conne
   const rows = await db()
     .update(connections)
     .set({ status })
-    .where(and(eq(connections.id, connectionId), eq(connections.tenantId, tenantId), eq(connections.botId, botId)))
+    // A replaced identity stays replaced: reactivating it could silently take over its old conversations.
+    .where(and(eq(connections.id, connectionId), eq(connections.tenantId, tenantId), eq(connections.botId, botId), sql`${connections.status} <> 'replaced'`))
     .returning({ id: connections.id });
   return rows.length > 0;
 }
@@ -141,12 +175,17 @@ export async function listDestinations(tenantId: string, botId: string) {
  * "whatsapp:<number id>:<staff number>"); it must belong to one of this bot's connections.
  */
 export async function addDestination(tenantId: string, botId: string, input: { externalId: string; role: "provider" | "member"; label?: string | null }) {
-  const adapter = input.externalId.split(":")[0];
+  const [adapter, first] = input.externalId.split(":");
+  // WhatsApp channel ids name the business number; it must be one of this bot's active numbers.
+  const number = adapter === "whatsapp" ? first : null;
   const [conn] = await db()
     .select({ id: connections.id })
     .from(connections)
-    .where(and(eq(connections.tenantId, tenantId), eq(connections.botId, botId), eq(connections.adapterName, adapter), eq(connections.status, "active")));
-  if (!conn) return { ok: false as const, error: `This bot has no active ${adapter} connection.` };
+    .where(and(
+      eq(connections.tenantId, tenantId), eq(connections.botId, botId), eq(connections.adapterName, adapter), eq(connections.status, "active"),
+      ...(number ? [eq(connections.externalIdentity, number)] : []),
+    ));
+  if (!conn) return { ok: false as const, error: number ? `WhatsApp number ${number} is not an active connection of this bot.` : `This bot has no active ${adapter} connection.` };
   await db()
     .insert(destinations)
     .values({ tenantId, botId, connectionId: conn.id, externalId: input.externalId, role: input.role, label: input.label || null })

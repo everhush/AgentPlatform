@@ -33,6 +33,8 @@ export const bots = pgTable(
     attachmentsEnabled: boolean("attachments_enabled").notNull().default(false),
     voiceInputEnabled: boolean("voice_input_enabled").notNull().default(false), // used once voice input exists
     internetAccess: boolean("internet_access").notNull().default(false), // used once web tools exist
+    // Archived bots stop answering and leave the bot list; everything they own is kept.
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -52,6 +54,13 @@ export const connections = pgTable(
     credentialRef: text("credential_ref").notNull(), // where the secret lives, never the secret
     status: text("status").notNull().default("active"), // active | revoked | replaced
     capabilities: jsonb("capabilities").$type<Record<string, boolean>>().notNull().default({}),
+    // Credentials added in the dashboard (spec §2.1): encrypted JSON, never returned. Null for
+    // identities that come from the deployment's environment (credentialRef "env:...").
+    credentialsCiphertext: text("credentials_ciphertext"),
+    displayName: text("display_name"), // what the platform reported when verified (phone number, bot name)
+    webhookVerifyToken: text("webhook_verify_token"), // WhatsApp: the token the provider pastes into Meta's webhook setup
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    replacedById: uuid("replaced_by_id"), // set when this identity was replaced by another connection
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("connections_platform_identity").on(t.platform, t.externalIdentity)],
@@ -258,4 +267,23 @@ export const botSecrets = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("bot_secrets_bot_name").on(t.botId, t.name)],
+);
+
+// A bot's own AI-compatible endpoint (spec §7.3 "Per-bot AI provider"). When a validated row exists it
+// replaces CHATBOT_AI_CONFIG for that bot; deleting it restores the shared default. The API key is
+// encrypted like vault secrets and never returned; the model and the agent never see it.
+export const botAiProviders = pgTable(
+  "bot_ai_providers",
+  {
+    id: id(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id),
+    botId: uuid("bot_id").notNull().references(() => bots.id),
+    baseUrl: text("base_url").notNull(),
+    model: text("model"),
+    apiKeyCiphertext: text("api_key_ciphertext"), // base64(iv | tag | encrypted key); null = no key
+    validatedAt: timestamp("validated_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("bot_ai_providers_bot").on(t.botId)],
 );
