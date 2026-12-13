@@ -11,4 +11,13 @@ This branch is for independent applicant submissions only. The project source co
 
 Read the [official rules](https://discord.com/channels/1576086775686893618/1576086775686893620) and [project-specific evaluation](https://discord.com/channels/1576086775686893618/1576595626890760263).
 
+### WhatsApp demonstration
+
+If you cannot obtain access to the official WhatsApp Business API with your own free or test credentials, you may demonstrate the WhatsApp integration with an emulator compatible with the official API for the features shown.
+
+- Configure the emulator credentials through the same tenant-managed bot connection workflow used for live WhatsApp and other messaging platforms. Use demo credentials scoped to the tenant, bot and connection.
+- Demonstrate inbound webhooks and outbound replies through the registered WhatsApp adapter and shared EVE Chat SDK gateway. Match the official API's authentication, webhook verification, request and response formats and error behavior for the demonstrated features.
+- A tenant with valid official credentials must be able to configure a live WhatsApp connection when creating or configuring a bot, complete the required Meta account and webhook setup, and send and receive messages without changing application code. Keep live credentials separate from the emulator.
+- Label the demonstration as emulated in your submission README and showcase video. Include reproducible setup and test instructions for the emulator and instructions for configuring the official service.
+
 This branch does not contain project CI workflows. A submission merge is not an evaluation pass or a selection decision.
