@@ -136,7 +136,33 @@ CREATE TABLE ap_tenant_grants (
 );
 `;
 
-const migrations = [migration, vaultMigration, tasksMigration, authMigration];
+const membershipMigration = `
+ALTER TABLE ap_tenant_members DROP CONSTRAINT IF EXISTS ap_tenant_members_role_check;
+ALTER TABLE ap_tenant_members DROP CONSTRAINT IF EXISTS ap_tenant_members_role_valid;
+ALTER TABLE ap_tenant_members ADD CONSTRAINT ap_tenant_members_role_valid
+  CHECK (role IN ('owner', 'admin', 'member'));
+`;
+
+const connectionLifecycleMigration = `
+ALTER TABLE ap_connections ADD COLUMN name text NOT NULL DEFAULT '';
+ALTER TABLE ap_connections ADD COLUMN credentials_ciphertext text;
+ALTER TABLE ap_connections ADD COLUMN revoked_at timestamptz;
+ALTER TABLE ap_connections ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
+UPDATE ap_connections SET name = adapter WHERE name = '';
+ALTER TABLE ap_connections ALTER COLUMN name DROP DEFAULT;
+CREATE UNIQUE INDEX ap_connections_identity ON ap_connections
+  (tenant_id, bot_id, adapter, external_identity) WHERE revoked_at IS NULL;
+ALTER TABLE ap_destinations ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
+`;
+
+const migrations = [
+  migration,
+  vaultMigration,
+  tasksMigration,
+  authMigration,
+  membershipMigration,
+  connectionLifecycleMigration,
+];
 
 export async function migrate(db: Database) {
   await db.transaction(async (tx) => {
