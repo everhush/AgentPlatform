@@ -59,6 +59,8 @@ jobs:
       - run: python3 tests/browser/connections.py # provider-owned identities (#3)
       - run: npm run test:connections
       - run: npm run test:tenant-credentials # tenants' own Discord apps side by side; no fallback credentials
+      - run: npm run test:whatsapp-emulator # EMULATED WhatsApp Cloud API through the real adapter
+      - run: npm run test:team-replies # team replies linked to their request by the platform
       - run: python3 tests/browser/archive.py # duplicate names refused, archive/restore a bot
       - run: npm run test:archive
       - run: python3 tests/browser/schedules.py # schedules tab; a real one-time run through EVE's minute dispatcher (#21)

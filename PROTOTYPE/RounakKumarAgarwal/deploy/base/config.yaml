@@ -14,4 +14,6 @@ data:
   CHATBOT_MAX_TOTAL_ACTIVE_SCHEDULES: "1000"
   CHATBOT_MIN_SCHEDULE_INTERVAL_SECONDS: "0"
   EVE_TELEMETRY_DISABLED: "1"
+  # The deployment's WhatsApp emulator (demos without Meta access). Tenants choose per connection.
+  WHATSAPP_EMULATOR_URL: http://whatsapp-emulator:4020
   PUBLIC_URL: http://localhost:8080 # overlays change this for a real hostname

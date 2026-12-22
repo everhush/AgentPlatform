@@ -1,5 +1,6 @@
 # Public HTTP(S) access through the Kubernetes Gateway API (served by Traefik): the web app,
-# browser chat (/eve/v1/web) and the WhatsApp webhook (/eve/v1/whatsapp) on the EVE server.
+# browser chat (/eve/v1/web) and the WhatsApp webhook (/eve/v1/whatsapp) on the EVE server, and
+# the WhatsApp emulator's page (/emulator).
 # Other EVE routes are not exposed. Overlays add the HTTPS listener, hostname and certificate.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -23,6 +24,10 @@ spec:
         - path: { type: PathPrefix, value: /eve/v1/web }
         - path: { type: PathPrefix, value: /eve/v1/whatsapp }
       backendRefs: [{ name: agent-platform, port: 3000 }]
+    # The WhatsApp emulator's page (EMULATED, not Meta); its Graph API stays inside the cluster.
+    - matches:
+        - path: { type: PathPrefix, value: /emulator }
+      backendRefs: [{ name: whatsapp-emulator, port: 4020 }]
     - matches:
         - path: { type: PathPrefix, value: / }
       backendRefs: [{ name: web, port: 3001 }]

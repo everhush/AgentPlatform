@@ -1,0 +1,56 @@
+# EMULATED WhatsApp Cloud API for demonstrations without Meta access (emulator/whatsapp-emulator.mjs).
+# Tenants connect to it through the normal WhatsApp connection form by choosing "WhatsApp emulator";
+# the platform reaches its Graph API at http://whatsapp-emulator:4020/graph. Its page is at /emulator/.
+# Set EMULATOR_PASSWORD in .env to protect the page (needed on a public deployment).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  # Same wave as the Deployment: local-path binds a volume only once a pod uses it, so Argo CD
+  # would otherwise wait forever for this claim before creating the pod.
+  annotations: { argocd.argoproj.io/sync-wave: "1" }
+  name: whatsapp-emulator
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations: { argocd.argoproj.io/sync-wave: "1" }
+  name: whatsapp-emulator
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: whatsapp-emulator } }
+  template:
+    metadata: { labels: { app: whatsapp-emulator } }
+    spec:
+      enableServiceLinks: false
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: emulator
+          image: agent-platform
+          command: ["node", "emulator/whatsapp-emulator.mjs"]
+          ports: [{ containerPort: 4020 }]
+          env:
+            - { name: PORT, value: "4020" }
+            - { name: DATA_FILE, value: /data/whatsapp.json }
+            # A webhook link copied from the dashboard (http://localhost:8080/...) reaches the
+            # platform inside the cluster.
+            - { name: LOCAL_CALLBACK_BASE, value: "http://agent-platform:3000" }
+            - name: EMULATOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: agent-platform-secrets, key: EMULATOR_PASSWORD, optional: true } }
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /healthz, port: 4020 } }
+          resources: { requests: { cpu: 10m, memory: 48Mi }, limits: { memory: 128Mi } }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: whatsapp-emulator }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: whatsapp-emulator
+spec:
+  selector: { app: whatsapp-emulator }
+  ports: [{ port: 4020, targetPort: 4020 }]

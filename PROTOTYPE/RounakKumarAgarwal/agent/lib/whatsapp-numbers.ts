@@ -18,6 +18,7 @@ interface Creds {
   accessToken: string;
   appSecret: string;
   verifyToken: string;
+  graphApiUrl: string;
 }
 
 const current = new AsyncLocalStorage<Creds>();
@@ -52,6 +53,9 @@ export function serveManyNumbers<T extends WhatsAppAdapter>(adapter: T): T {
   for (const field of ["accessToken", "appSecret", "verifyToken"] as const) {
     Object.defineProperty(adapter, field, { configurable: true, get: () => current.getStore()?.[field] ?? "", set: () => undefined });
   }
+  // Meta's Graph API, or the deployment's emulator for an emulated connection (same calls).
+  const defaultGraph = target.graphApiUrl as string;
+  Object.defineProperty(adapter, "graphApiUrl", { configurable: true, get: () => current.getStore()?.graphApiUrl || defaultGraph, set: () => undefined });
 
   for (const name of THREAD_METHODS) {
     const original = target[name];
@@ -60,7 +64,7 @@ export function serveManyNumbers<T extends WhatsAppAdapter>(adapter: T): T {
       const number = numberOf(args[0]);
       const stored = number ? await whatsappCredentialsByNumber(number) : null;
       if (!stored?.active) throw new Error(`WhatsApp number ${number ?? "(none)"} is not an active connection with stored credentials`);
-      return current.run({ accessToken: stored.accessToken, appSecret: stored.appSecret, verifyToken: stored.verifyToken ?? "" }, () => original.apply(adapter, args));
+      return current.run({ accessToken: stored.accessToken, appSecret: stored.appSecret, verifyToken: stored.verifyToken ?? "", graphApiUrl: stored.graphApiUrl }, () => original.apply(adapter, args));
     };
   }
 
@@ -77,7 +81,7 @@ export function serveManyNumbers<T extends WhatsAppAdapter>(adapter: T): T {
       const numbers = payloadNumbers(await request.clone().text());
       if (numbers && [...numbers].some((n) => n !== stored.phoneNumberId)) return new Response("Payload is for a different number", { status: 403 });
     }
-    return current.run({ accessToken: stored.accessToken, appSecret: stored.appSecret, verifyToken: stored.verifyToken ?? "" }, () => handleWebhook(request, options));
+    return current.run({ accessToken: stored.accessToken, appSecret: stored.appSecret, verifyToken: stored.verifyToken ?? "", graphApiUrl: stored.graphApiUrl }, () => handleWebhook(request, options));
   };
   return adapter;
 }

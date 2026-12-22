@@ -1,6 +1,6 @@
 // All database reads and writes. Every function takes the trusted scope and
 // filters by tenant and bot, so no caller can reach another tenant's data.
-import { and, desc, eq, sql, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, isNull } from "drizzle-orm";
 import { db, schema } from "./db/client.js";
 import { splitDiscordId, threadIdForDestination } from "./discord-apps.js";
 import type { TenantGrants } from "./db/schema.js";
@@ -365,6 +365,36 @@ export async function findInteraction(scope: Owner, idOrRef: string) {
     .where(and(eq(interactions.tenantId, scope.tenantId), eq(interactions.botId, scope.botId), sql`${interactions.id}::text like ${key + "%"}`))
     .limit(2);
   return rows.length === 1 ? rows[0] : null; // ambiguous prefixes match nothing
+}
+
+/**
+ * Adds what the given messages themselves replied to, one step back. On Discord, the bot answers
+ * a team member's reply in a thread started from that reply, so a later message in the thread
+ * points at the team member's message, which in turn replied to the bot's handoff.
+ */
+export async function withEarlierReplies(scope: Owner, externalIds: string[]): Promise<string[]> {
+  if (externalIds.length === 0) return externalIds;
+  const rows = await db()
+    .select({ replyTo: messages.replyToExternalId })
+    .from(messages)
+    .where(and(eq(messages.tenantId, scope.tenantId), eq(messages.botId, scope.botId), inArray(messages.externalMessageId, externalIds)));
+  return [...externalIds, ...rows.map((r) => r.replyTo).filter((x): x is string => Boolean(x))];
+}
+
+/**
+ * The request a team message is a reply to, if any: the platform message it replies to (or, on
+ * Discord, the thread it was started from) is the one the bot posted for that request.
+ */
+export async function interactionForTeamReply(scope: Owner, messageIds: string[]) {
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  if (ids.length === 0) return null;
+  const [row] = await db()
+    .select()
+    .from(interactions)
+    .where(and(eq(interactions.tenantId, scope.tenantId), eq(interactions.botId, scope.botId), inArray(interactions.providerMessageId, ids)))
+    .orderBy(desc(interactions.createdAt))
+    .limit(1);
+  return row ?? null;
 }
 
 /** Saves the team's answer the first time; returns null if one was already saved. */

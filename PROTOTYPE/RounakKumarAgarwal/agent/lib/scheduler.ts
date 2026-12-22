@@ -21,7 +21,7 @@ import { conversationForThread, upsertParticipant } from "./repo.js";
 import { calendarMinGapSeconds, isValidTimeZone, nextCalendarRun, nextIntervalRun, zonedTime } from "./schedule-time.js";
 import { turnAuth, type TurnAuth } from "./turn-auth.js";
 
-const { schedules, scheduleRuns, bots, tenants, destinations, connections } = schema;
+const { schedules, scheduleRuns, bots, tenants, destinations, connections, interactions } = schema;
 
 export type ScheduleKind = "once" | "calendar" | "interval" | "event";
 export const EVENT_TYPES = ["request_opened", "request_answered"] as const;
@@ -326,7 +326,7 @@ export async function tick(now: Date, send: SendFn, opts: { workerId?: string; p
       continue;
     }
     try {
-      await send(target.target, target.text(run.dueAt, run.trigger), target.auth, `schedule-run:${run.id}`);
+      await send(target.target, target.text(run.dueAt, run.trigger, await eventDetails(run)), target.auth, `schedule-run:${run.id}`);
       await finish(run.id, { status: "succeeded", finishedAt: now, detail: null });
       result.succeeded++;
     } catch (e) {
@@ -366,8 +366,28 @@ async function runTarget(scheduleId: string, tenantId: string, botId: string, ev
   const kind = conversation.kind as "dm" | "group" | "provider_group";
   const participant = await upsertParticipant(owner, `schedule:${s.id}`, `Schedule: ${s.name}`);
   const auth = turnAuth({ ...owner, conversationId: conversation.id, participantId: participant.id, kind }, `schedule:${s.id}`);
-  const text = (dueAt: Date, trigger: string) =>
+  const text = (dueAt: Date, trigger: string, details: string | null) =>
     `Scheduled task "${s.name}" (${trigger.startsWith("event:") ? `triggered by ${trigger.split(":")[1].replace("_", " ")}` : `due ${dueAt.toISOString()}`}). ` +
-    `No person is waiting for a reply in this conversation: do the task and post the result here.\n\nTask: ${s.prompt}`;
+    `No person is waiting for a reply in this conversation: do the task and post the result here.` +
+    (details ? `\n\n${details}` : "") +
+    `\n\nTask: ${s.prompt}`;
   return { ok: true as const, target: { adapterName: dest.adapterName, threadId }, auth, text };
+}
+
+/**
+ * What an event-triggered run is about: the request that was opened or answered, so the task
+ * names the right one instead of guessing from the open requests.
+ */
+async function eventDetails(run: { tenantId: string; botId: string; trigger: string }): Promise<string | null> {
+  const [, type, eventId] = run.trigger.split(":");
+  if (!eventId || !/^[0-9a-f-]{36}$/.test(eventId) || (type !== "request_opened" && type !== "request_answered")) return null;
+  const [r] = await db()
+    .select({ id: interactions.id, summary: interactions.summary, status: interactions.status, response: interactions.response })
+    .from(interactions)
+    .where(and(eq(interactions.id, eventId), eq(interactions.tenantId, run.tenantId), eq(interactions.botId, run.botId)));
+  if (!r) return null;
+  const ref = `#${r.id.slice(0, 6).toUpperCase()}`;
+  return type === "request_opened"
+    ? `The request that triggered this run: Ref ${ref}. Question: ${r.summary}`
+    : `The request that triggered this run: Ref ${ref}. Question: ${r.summary}\nThe team's answer: ${r.response ?? "(none recorded)"}`;
 }

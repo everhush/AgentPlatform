@@ -15,16 +15,26 @@ import { decrypt, encrypt } from "./vault.js";
 const { connections } = schema;
 
 export type ConnectionInput =
-  | { platform: "whatsapp"; phoneNumberId: string; accessToken: string; appSecret?: string }
+  // emulated: the deployment's WhatsApp emulator (WHATSAPP_EMULATOR_URL) instead of Meta, for demos.
+  | { platform: "whatsapp"; phoneNumberId: string; accessToken: string; appSecret?: string; emulated?: boolean }
   | { platform: "discord"; botToken: string };
 
-type StoredCredentials = { accessToken: string; appSecret: string } | { botToken: string; publicKey?: string };
+type StoredCredentials = { accessToken: string; appSecret: string; emulated?: boolean } | { botToken: string; publicKey?: string };
 
 // publicKey: the Discord app's interactions key, as Discord reports it.
 type Verified = { ok: true; externalIdentity: string; displayName: string; publicKey?: string } | { ok: false; error: string };
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-const graphApi = () => `${process.env.WHATSAPP_API_URL || "https://graph.facebook.com"}/v25.0`;
+const GRAPH_VERSION = "v25.0";
+/**
+ * The Graph API a WhatsApp connection talks to: Meta's, or the deployment's emulator. The
+ * emulator's address is the deployment's setting, never a tenant-supplied URL, and live and
+ * emulated credentials are never mixed: a connection is one or the other.
+ */
+export function graphApiFor(emulated: boolean | undefined): string | null {
+  if (emulated) return process.env.WHATSAPP_EMULATOR_URL ? `${process.env.WHATSAPP_EMULATOR_URL.replace(/\/$/, "")}/graph/${GRAPH_VERSION}` : null;
+  return `${process.env.WHATSAPP_API_URL || "https://graph.facebook.com"}/${GRAPH_VERSION}`;
+}
 const discordApi = () => process.env.DISCORD_API_URL || "https://discord.com/api/v10";
 
 async function getJson(url: string, authorization: string): Promise<{ status: number; json: Record<string, unknown> | null }> {
@@ -44,11 +54,15 @@ async function getJson(url: string, authorization: string): Promise<{ status: nu
 export async function verifyWithPlatform(input: ConnectionInput): Promise<Verified> {
   if (input.platform === "whatsapp") {
     if (!/^\d{5,25}$/.test(input.phoneNumberId)) return { ok: false, error: "The phone number id is the numeric id from Meta's API Setup page" };
-    const { status, json } = await getJson(`${graphApi()}/${input.phoneNumberId}?fields=display_phone_number,verified_name`, `Bearer ${input.accessToken}`);
-    if (status === 0) return { ok: false, error: "Could not reach Meta's Graph API" };
-    if (status === 401 || status === 403 || status === 400) return { ok: false, error: `Meta refused these credentials (HTTP ${status}): check the access token and phone number id` };
-    if (status !== 200 || json?.id !== input.phoneNumberId) return { ok: false, error: `Meta did not confirm this phone number id (HTTP ${status})` };
-    return { ok: true, externalIdentity: input.phoneNumberId, displayName: String(json.display_phone_number ?? input.phoneNumberId) };
+    const graph = graphApiFor(input.emulated);
+    if (!graph) return { ok: false, error: "This deployment has no WhatsApp emulator (WHATSAPP_EMULATOR_URL is not set)" };
+    const who = input.emulated ? "The WhatsApp emulator" : "Meta";
+    const { status, json } = await getJson(`${graph}/${input.phoneNumberId}?fields=display_phone_number,verified_name`, `Bearer ${input.accessToken}`);
+    if (status === 0) return { ok: false, error: `Could not reach ${input.emulated ? "the WhatsApp emulator" : "Meta's Graph API"}` };
+    if (status === 401 || status === 403 || status === 400) return { ok: false, error: `${who} refused these credentials (HTTP ${status}): check the access token and phone number id` };
+    if (status !== 200 || json?.id !== input.phoneNumberId) return { ok: false, error: `${who} did not confirm this phone number id (HTTP ${status})` };
+    const shown = String(json.display_phone_number ?? input.phoneNumberId);
+    return { ok: true, externalIdentity: input.phoneNumberId, displayName: input.emulated ? `${String(json.verified_name ?? shown)} (emulated)` : shown };
   }
   const { status, json } = await getJson(`${discordApi()}/applications/@me`, `Bot ${input.botToken}`);
   if (status === 0) return { ok: false, error: "Could not reach Discord's API" };
@@ -60,9 +74,11 @@ export async function verifyWithPlatform(input: ConnectionInput): Promise<Verifi
 
 function credentialsOf(input: ConnectionInput, previous: StoredCredentials | null, publicKey?: string): Result<{ creds: StoredCredentials }> {
   if (input.platform === "discord") return { ok: true, creds: { botToken: input.botToken, ...(publicKey ? { publicKey } : {}) } };
-  const appSecret = input.appSecret?.trim() || (previous && "appSecret" in previous ? previous.appSecret : "");
+  // An empty app secret keeps the stored one, but never across live and emulated credentials.
+  const sameService = previous && "appSecret" in previous && Boolean(previous.emulated) === Boolean(input.emulated);
+  const appSecret = input.appSecret?.trim() || (sameService ? previous.appSecret : "");
   if (!appSecret) return { ok: false, error: "The app secret is needed to check that webhooks really come from Meta" };
-  return { ok: true, creds: { accessToken: input.accessToken, appSecret } };
+  return { ok: true, creds: { accessToken: input.accessToken, appSecret, ...(input.emulated ? { emulated: true } : {}) } };
 }
 
 function storedCredentials(ciphertext: string | null): StoredCredentials | null {
@@ -180,15 +196,18 @@ export interface WhatsAppRuntimeCredentials {
   accessToken: string;
   appSecret: string;
   verifyToken: string | null;
+  /** Meta's Graph API, or the emulator's for an emulated connection. */
+  graphApiUrl: string;
   active: boolean;
 }
 
 function whatsappRuntime(row: typeof connections.$inferSelect): WhatsAppRuntimeCredentials {
   const creds = row.status === "active" ? storedCredentials(row.credentialsCiphertext) : null;
-  if (!creds || !("accessToken" in creds)) {
-    return { connectionId: row.id, phoneNumberId: row.externalIdentity, accessToken: "", appSecret: "", verifyToken: null, active: false };
+  const graphApiUrl = creds && "accessToken" in creds ? graphApiFor(creds.emulated) : null;
+  if (!creds || !("accessToken" in creds) || !graphApiUrl) {
+    return { connectionId: row.id, phoneNumberId: row.externalIdentity, accessToken: "", appSecret: "", verifyToken: null, graphApiUrl: "", active: false };
   }
-  return { connectionId: row.id, phoneNumberId: row.externalIdentity, accessToken: creds.accessToken, appSecret: creds.appSecret, verifyToken: row.webhookVerifyToken, active: true };
+  return { connectionId: row.id, phoneNumberId: row.externalIdentity, accessToken: creds.accessToken, appSecret: creds.appSecret, verifyToken: row.webhookVerifyToken, graphApiUrl, active: true };
 }
 
 /** Credentials stored for a WhatsApp number (null: no connection has this number). */

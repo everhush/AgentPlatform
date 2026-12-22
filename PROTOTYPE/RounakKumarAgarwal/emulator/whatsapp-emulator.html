@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WhatsApp emulator (EMULATED, not Meta)</title>
+<style>
+  :root { --green: #008069; --bubble-in: #fff; --bubble-out: #d9fdd3; --bg: #efeae2; --line: #d1d7db; --muted: #667781; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #111b21; background: #f0f2f5; }
+  .banner { background: #fff3cd; border-bottom: 1px solid #e0c97f; padding: 8px 16px; font-weight: 600; }
+  .banner span { font-weight: 400; }
+  main { display: grid; grid-template-columns: minmax(320px, 440px) 1fr; gap: 16px; padding: 16px; max-width: 1280px; margin: auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section { background: #fff; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.12); padding: 16px; }
+  h1 { font-size: 16px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 16px 0 6px; }
+  p.hint { color: var(--muted); margin: 0 0 10px; font-size: 13px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 2px; }
+  input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  button { background: var(--green); color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--green); padding: 4px 6px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: end; } .row > * { flex: 1; } .row > button { flex: 0 0 auto; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 10px; }
+  .card.active { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+  .kv { display: grid; grid-template-columns: 120px 1fr auto; gap: 2px 8px; align-items: center; font-size: 12px; margin-top: 6px; }
+  .kv code { font-size: 12px; word-break: break-all; background: #f5f6f6; padding: 1px 4px; border-radius: 4px; }
+  .ok { color: var(--green); font-weight: 600; } .bad { color: #b42318; }
+  .msg-err { color: #b42318; font-size: 13px; margin-top: 6px; }
+  .phone { display: flex; flex-direction: column; height: calc(100vh - 110px); min-height: 480px; padding: 0; overflow: hidden; }
+  .phone header { background: var(--green); color: #fff; padding: 12px 16px; }
+  .phone header small { opacity: .85; }
+  .who { display: flex; gap: 8px; padding: 10px 12px; background: #f0f2f5; border-bottom: 1px solid var(--line); }
+  .thread { flex: 1; overflow-y: auto; background: var(--bg); padding: 16px 8%; display: flex; flex-direction: column; gap: 6px; }
+  .bubble { max-width: 75%; padding: 6px 9px 4px; border-radius: 8px; box-shadow: 0 1px .5px rgba(0,0,0,.13); white-space: pre-wrap; word-wrap: break-word; }
+  .bubble.in { align-self: flex-end; background: var(--bubble-out); }
+  .bubble.out { align-self: flex-start; background: var(--bubble-in); }
+  .bubble .meta { font-size: 11px; color: var(--muted); text-align: right; margin-top: 2px; }
+  .typing { align-self: flex-start; color: var(--muted); font-style: italic; font-size: 12px; }
+  .compose { display: flex; gap: 8px; padding: 10px 12px; background: #f0f2f5; }
+  .empty { color: var(--muted); text-align: center; margin-top: 40px; }
+</style>
+</head>
+<body>
+<div class="banner">EMULATED WhatsApp Cloud API — not Meta. <span>For demonstrations only: the platform talks to this emulator through the same WhatsApp adapter, API calls, webhook signatures and dashboard connection form as a live Meta number.</span></div>
+<main>
+  <section>
+    <h1>Business numbers</h1>
+    <p class="hint">Like Meta's WhatsApp → API Setup page. Create a demo number, then connect it in the platform: bot → Channels → WhatsApp → <b>WhatsApp emulator (demo)</b>, with the phone number id, access token and app secret below.</p>
+    <div class="row">
+      <div><label for="vname">Business name</label><input id="vname" placeholder="e.g. Front Desk demo" /></div>
+      <button id="create">Create number</button>
+    </div>
+    <div id="numbers"></div>
+  </section>
+  <section class="phone">
+    <header><b id="title">WhatsApp</b><br /><small id="subtitle">Pick a business number on the left</small></header>
+    <div class="who">
+      <div><label for="wa">Your phone number (digits)</label><input id="wa" value="15550001234" /></div>
+      <div><label for="name">Your name</label><input id="name" value="Demo user" /></div>
+    </div>
+    <div class="thread" id="thread"><div class="empty">No messages yet.</div></div>
+    <form class="compose" id="compose">
+      <input id="text" placeholder="Type a message" autocomplete="off" />
+      <button id="sendBtn">Send</button>
+    </form>
+    <div class="msg-err" id="sendErr" style="padding: 0 12px 8px"></div>
+  </section>
+</main>
+<script>
+const api = async (path, opts = {}) => {
+  const res = await fetch(`api/${path}`, { method: opts.method || "GET", headers: { "content-type": "application/json" }, body: opts.json ? JSON.stringify(opts.json) : undefined });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+  return json;
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let numbers = [];
+let selected = localStorage.getItem("emu.selected") || null;
+
+function renderNumbers() {
+  $("numbers").innerHTML = numbers.length ? "" : '<p class="hint" style="margin-top:12px">No numbers yet.</p>';
+  for (const n of numbers) {
+    const el = document.createElement("div");
+    el.className = `card ${n.phoneNumberId === selected ? "active" : ""}`;
+    el.innerHTML = `
+      <div class="row" style="align-items:center"><div><b>${esc(n.verifiedName)}</b><br><small>${esc(n.displayPhoneNumber)}</small></div>
+        <button class="ghost" data-open>${n.phoneNumberId === selected ? "Chatting" : "Chat"}</button></div>
+      <div class="kv">
+        <span>Phone number id</span><code>${esc(n.phoneNumberId)}</code><button class="ghost" data-copy="${esc(n.phoneNumberId)}">Copy</button>
+        <span>Access token</span><code>${esc(n.accessToken)}</code><button class="ghost" data-copy="${esc(n.accessToken)}">Copy</button>
+        <span>App secret</span><code>${esc(n.appSecret)}</code><button class="ghost" data-copy="${esc(n.appSecret)}">Copy</button>
+        <span>Webhook</span><span class="${n.webhookVerified ? "ok" : "bad"}">${n.webhookVerified ? "verified" : "not configured"}</span><span></span>
+      </div>
+      <h2>Configure webhook</h2>
+      <p class="hint">Paste the webhook link and verify token the platform shows for this number (Channels tab). The emulator checks them the way Meta does.</p>
+      <label>Callback URL</label><input data-cb value="${esc(n.callbackUrl || "")}" placeholder="http://localhost:8080/eve/v1/whatsapp?connection=…" />
+      <label>Verify token</label><input data-vt placeholder="from the Channels tab" />
+      <div style="margin-top:8px"><button data-verify>Verify and save</button></div>
+      <div class="msg-err" data-err></div>`;
+    el.querySelector("[data-open]").onclick = () => { selected = n.phoneNumberId; localStorage.setItem("emu.selected", selected); renderNumbers(); refreshChat(); };
+    el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200); })));
+    el.querySelector("[data-verify]").onclick = async () => {
+      const err = el.querySelector("[data-err]");
+      err.textContent = "";
+      try {
+        await api(`numbers/${n.phoneNumberId}/webhook`, { method: "POST", json: { callbackUrl: el.querySelector("[data-cb]").value.trim(), verifyToken: el.querySelector("[data-vt]").value.trim() } });
+        await loadNumbers();
+      } catch (e) { err.textContent = e.message; }
+    };
+    $("numbers").appendChild(el);
+  }
+  const n = numbers.find((x) => x.phoneNumberId === selected);
+  $("title").textContent = n ? n.verifiedName : "WhatsApp";
+  $("subtitle").textContent = n ? `${n.displayPhoneNumber} · business account (emulated)` : "Pick a business number on the left";
+}
+
+async function loadNumbers() { numbers = await api("numbers"); if (!numbers.some((n) => n.phoneNumberId === selected)) selected = numbers[0]?.phoneNumberId ?? null; renderNumbers(); }
+
+const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const tick = (m) => (m.dir === "in" ? ({ sending: "🕓", delivered: "✓✓", failed: "⚠ not delivered" })[m.status] ?? "" : "");
+let lastRender = "";
+async function refreshChat() {
+  if (!selected) return;
+  const chats = await api(`numbers/${selected}/chats`).catch(() => []);
+  const chat = chats.find((c) => c.waId === $("wa").value.replace(/\D/g, ""));
+  const html = !chat || !chat.messages.length ? '<div class="empty">No messages yet. Say hello.</div>'
+    : chat.messages.map((m) => `<div class="bubble ${m.dir}">${esc(m.text)}<div class="meta">${time(m.ts)} ${tick(m)}</div>${m.error ? `<div class="msg-err">${esc(m.error)}</div>` : ""}</div>`).join("") + (chat.typing ? '<div class="typing">typing…</div>' : "");
+  if (html !== lastRender) { lastRender = html; $("thread").innerHTML = html; $("thread").scrollTop = $("thread").scrollHeight; }
+}
+
+$("create").onclick = async () => { const n = await api("numbers", { method: "POST", json: { verifiedName: $("vname").value } }); selected = n.phoneNumberId; localStorage.setItem("emu.selected", selected); $("vname").value = ""; await loadNumbers(); };
+$("compose").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !selected) return;
+  $("sendErr").textContent = "";
+  $("sendBtn").disabled = true;
+  $("text").value = "";
+  try { await api(`numbers/${selected}/chats/${$("wa").value.replace(/\D/g, "")}/messages`, { method: "POST", json: { name: $("name").value, text } }); }
+  catch (err) { $("sendErr").textContent = err.message; }
+  $("sendBtn").disabled = false;
+  refreshChat();
+};
+$("wa").onchange = refreshChat;
+loadNumbers().then(refreshChat);
+setInterval(refreshChat, 1500);
+</script>
+</body>
+</html>

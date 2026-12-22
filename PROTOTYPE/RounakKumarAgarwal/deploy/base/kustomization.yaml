@@ -11,4 +11,5 @@ resources:
   - server.yaml
   - gateway.yaml
   - web.yaml
+  - whatsapp-emulator.yaml
   - routes.yaml

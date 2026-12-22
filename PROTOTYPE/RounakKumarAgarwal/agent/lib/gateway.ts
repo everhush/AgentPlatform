@@ -12,6 +12,8 @@ import { platformAdminEmails } from "./config.js";
 import { configuredModel } from "./model.js";
 import {
   botSettings,
+  interactionForTeamReply,
+  withEarlierReplies,
   isProviderDestination,
   recordMessage,
   scopeForAdapter,
@@ -76,6 +78,7 @@ export async function handleIncoming(deps: IncomingDeps, thread: Thread, message
     role: kind === "provider_group" ? "provider" : "user",
     participantId: participant.id,
     externalMessageId: message.id,
+    replyToExternalId: directReplyId(message),
     text: message.text,
     sentAt: message.metadata?.dateSent ?? new Date(),
   });
@@ -90,10 +93,24 @@ export async function handleIncoming(deps: IncomingDeps, thread: Thread, message
 
   // 4. Hand the turn to EVE.
   const label = kind === "provider_group" ? "provider team" : kind === "dm" ? "direct message" : "group channel";
+  const context = [`Message from ${participant.displayName ?? "a user"} (${label}).`];
+  // A team reply to the bot's handoff message is linked to its request by the platform, not
+  // left to the model to work out from the conversation.
+  if (kind === "provider_group") {
+    const linked = await interactionForTeamReply(base, await withEarlierReplies(base, repliedToIds(message, thread.id)));
+    if (linked) {
+      const ref = `#${linked.id.slice(0, 6).toUpperCase()}`;
+      context.push(
+        linked.status === "open"
+          ? `This message replies to the handoff for request ${ref} (still waiting): "${linked.summary}". If it answers that request, pass it to the person who asked with answer_request using ${ref}.`
+          : `This message replies to the handoff for request ${ref} ("${linked.summary}"), which is already ${linked.status.replace("_", " ")}.`,
+      );
+    }
+  }
   const delivery = await deps.send(turnContent(deps, message, settings.attachments), {
     thread,
     auth: turnAuth(scope, message.author.userId),
-    context: [`Message from ${participant.displayName ?? "a user"} (${label}).`],
+    context,
     idempotencyKey: message.id,
     turnPolicy: "queue",
   });
@@ -152,4 +169,23 @@ function turnContent(deps: IncomingDeps, message: Message, attachments: boolean)
   if (attachments) return deps.contentOf(message);
   const note = (message.attachments?.length ?? 0) > 0 ? "\n\n(The user attached files; attachments are disabled and were not processed.)" : "";
   return `${message.text}${note}`;
+}
+
+/**
+ * Platform message ids a message replies to: a Discord reply's referenced message, the message a
+ * Discord thread was started from (its id is the thread's), or a WhatsApp reply's context.
+ */
+function repliedToIds(message: Message, threadId: string): string[] {
+  const discordThread = threadId.startsWith("discord:") ? threadId.split(":")[3] : undefined;
+  return [directReplyId(message), discordThread].filter((x): x is string => typeof x === "string" && x.length > 0);
+}
+
+/** The platform message this one is a reply to (Discord reply or WhatsApp quoted reply). */
+function directReplyId(message: Message): string | null {
+  const raw = (message.raw ?? {}) as {
+    message_reference?: { message_id?: string };
+    referenced_message?: { id?: string };
+    context?: { id?: string };
+  };
+  return raw.message_reference?.message_id ?? raw.referenced_message?.id ?? raw.context?.id ?? null;
 }

@@ -205,6 +205,7 @@ The platform is running in the local cluster.
   First run:  sign in, register a tenant, create a bot, then connect your own Discord app or
               WhatsApp number under the bot's Channels tab (the platform ships no accounts).
   WhatsApp:   Meta's webhook needs a public HTTPS address (cloud deployment); the Channels tab shows it
+  WhatsApp emulator (EMULATED, not Meta): http://localhost:8080/emulator/
   Logs:       kubectl logs -n agent-platform deploy/agent-platform -f
               kubectl logs -n agent-platform deploy/web -f
               kubectl logs -n agent-platform deploy/discord-gateway -f

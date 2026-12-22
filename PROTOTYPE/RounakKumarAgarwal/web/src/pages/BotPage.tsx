@@ -152,7 +152,7 @@ function Channels({ view, reload }: { view: BotView; reload: () => Promise<void>
                     <div className="font-mono text-xs break-all text-base-content/60">{c.externalIdentity}</div>
                     {c.platform === "whatsapp" && c.webhookVerifyToken && c.status === "active" && (
                       <div className="text-xs mt-1">
-                        Meta webhook: <code className="break-all">{`${window.location.origin}/eve/v1/whatsapp?connection=${c.id}`}</code>
+                        {c.displayName?.endsWith("(emulated)") ? "Emulator webhook" : "Meta webhook"}: <code className="break-all">{`${window.location.origin}/eve/v1/whatsapp?connection=${c.id}`}</code>
                         <br />Verify token: <code>{c.webhookVerifyToken}</code>
                       </div>
                     )}
@@ -161,13 +161,19 @@ function Channels({ view, reload }: { view: BotView; reload: () => Promise<void>
                     {c.platform === "web" ? "dashboard sign-in" : c.hasCredentials ? "encrypted, write-only" : <span className="text-warning">none stored: use Rotate to add them</span>}
                     {c.verifiedAt && <div className="text-base-content/60">checked {new Date(c.verifiedAt).toLocaleString()}</div>}
                   </td>
-                  <td><span className={`badge ${c.status === "active" ? "badge-success" : "badge-ghost"}`}>{c.status}</span></td>
+                  <td>
+                    {c.status === "active" && c.platform !== "web" && !c.hasCredentials ? (
+                      <span className="badge badge-warning whitespace-nowrap" title="Active, but nothing is sent or received until credentials are stored">needs credentials</span>
+                    ) : (
+                      <span className={`badge ${c.status === "active" ? "badge-success" : "badge-ghost"}`}>{c.status}</span>
+                    )}
+                  </td>
                   {editable && (
                     <td className="text-right whitespace-nowrap">
                       {c.platform !== "web" && c.status !== "replaced" && (
                         <>
-                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "rotate", identity: c.externalIdentity })}>Rotate</button>
-                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "replace", identity: c.externalIdentity })}>Replace</button>
+                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "rotate", identity: c.externalIdentity, emulated: Boolean(c.displayName?.endsWith("(emulated)")) })}>Rotate</button>
+                          <button className="btn btn-ghost btn-xs" onClick={() => setEditing({ id: c.id, platform: c.platform as Platform, mode: "replace", identity: c.externalIdentity, emulated: Boolean(c.displayName?.endsWith("(emulated)")) })}>Replace</button>
                         </>
                       )}
                       {c.status === "active" && <button className="btn btn-ghost btn-xs" onClick={() => setStatus(c.id, "revoked")}>Revoke</button>}
@@ -473,6 +479,7 @@ interface Editing {
   id: string;
   platform: Platform;
   mode: "rotate" | "replace";
+  emulated?: boolean;
   identity: string;
 }
 
@@ -482,13 +489,14 @@ function ConnectionForm({ botId, editing, onDone, onCancel }: { botId: string; e
   const [phoneNumberId, setPhoneNumberId] = useState(editing?.mode === "rotate" ? editing.identity : "");
   const [accessToken, setAccessToken] = useState("");
   const [appSecret, setAppSecret] = useState("");
+  const [emulated, setEmulated] = useState(editing?.emulated ?? false);
   const [botToken, setBotToken] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const action = useAction();
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
-    const json = platform === "whatsapp" ? { platform, phoneNumberId, accessToken, ...(appSecret ? { appSecret } : {}) } : { platform, botToken };
+    const json = platform === "whatsapp" ? { platform, phoneNumberId, accessToken, emulated, ...(appSecret ? { appSecret } : {}) } : { platform, botToken };
     const path = !editing ? `/bots/${botId}/connections` : editing.mode === "rotate" ? `/bots/${botId}/connections/${editing.id}/credentials` : `/bots/${botId}/connections/${editing.id}/replace`;
     const ok = await action.run(() => api(path, { method: editing?.mode === "rotate" ? "PUT" : "POST", json }));
     if (ok) {
@@ -514,7 +522,15 @@ function ConnectionForm({ botId, editing, onDone, onCancel }: { botId: string; e
         {platform === "whatsapp" ? (
           <>
             <label className="form-control flex flex-col max-w-md">
-              <span className="label-text mb-1">Phone number id (Meta → WhatsApp → API Setup)</span>
+              <span className="label-text mb-1">Service</span>
+              <select className="select select-bordered" aria-label="WhatsApp service" value={emulated ? "emulator" : "meta"} onChange={(e) => setEmulated(e.target.value === "emulator")}>
+                <option value="meta">Meta WhatsApp Cloud API (live)</option>
+                <option value="emulator">WhatsApp emulator (demo, not Meta)</option>
+              </select>
+            </label>
+            {emulated && <p className="text-xs text-base-content/60 max-w-xl">Emulated: create a demo number in the WhatsApp emulator (<a className="link" href="/emulator/" target="_blank" rel="noreferrer">/emulator/</a>) and paste its phone number id, access token and app secret here. Everything else works as with a live Meta number.</p>}
+            <label className="form-control flex flex-col max-w-md">
+              <span className="label-text mb-1">Phone number id ({emulated ? "WhatsApp emulator" : "Meta → WhatsApp → API Setup"})</span>
               <input className="input input-bordered font-mono text-sm" value={phoneNumberId} disabled={editing?.mode === "rotate"} onChange={(e) => setPhoneNumberId(e.target.value)} required />
             </label>
             <label className="form-control flex flex-col max-w-md">

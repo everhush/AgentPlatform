@@ -168,7 +168,7 @@ api.post("/bots/:botId/connections/:connectionId/status", async (c) => {
 // ---------- Platform identities (admins; credentials are write-only) ----------
 
 const connectionInput = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("whatsapp"), phoneNumberId: z.string().trim().min(5).max(30), accessToken: z.string().trim().min(10).max(2000), appSecret: z.string().trim().max(200).optional() }),
+  z.object({ platform: z.literal("whatsapp"), phoneNumberId: z.string().trim().min(5).max(30), accessToken: z.string().trim().min(10).max(2000), appSecret: z.string().trim().max(200).optional(), emulated: z.boolean().optional() }),
   z.object({ platform: z.literal("discord"), botToken: z.string().trim().min(20).max(200) }),
 ]);
 
