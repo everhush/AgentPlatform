@@ -1,0 +1,28 @@
+name: Mark conflicting PRs as draft
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch name to inspect (defaults to workflow branch)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: draft-conflicting-prs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  draft-conflicts:
+    uses: everhush/.github/.github/workflows/draft-conflicting-prs.yml@main
+    with:
+      branch: ${{ inputs.branch || '' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
