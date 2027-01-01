@@ -1,6 +1,8 @@
 # Agent Platform: Build AI agents for conversations and tasks
 
-Agent Platform is designed to let individuals, businesses and organizations build custom AI agents from a shared dashboard. Define an agent's system prompt, connect your own messaging accounts, supply authorized API credentials and configure the knowledge and tools it needs. The same agent can answer questions, perform tasks, coordinate with people and follow up across conversations without requiring a separate bot implementation for each use case.
+A platform for building custom AI agents for personal assistance, customer support and task automation, with separate workspaces for individuals and organizations and connected web and messaging interfaces.
+
+Define an agent's system prompt, connect your own messaging accounts, supply authorized API credentials and configure the knowledge and tools it needs. The same agent is designed to answer questions, perform tasks, coordinate with people and follow up across conversations without requiring a separate bot implementation for each use case.
 
 [Project specification](docs/spec.md) · [Implementation status](docs/implementation-status.md) · [Report an issue](https://github.com/everhush/AgentPlatform/issues) · [Community](https://discord.gg/w9Bv83aex3) · [AI usage policy](https://everhush.org/ai-policy)
 
