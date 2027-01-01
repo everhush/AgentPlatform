@@ -15,6 +15,7 @@
   "include": [
     "app/**/*.ts",
     "app/**/*.tsx",
+    "agent/**/*.ts",
     "src/**/*.ts",
     "tests/**/*.ts",
     "scripts/**/*.ts",
